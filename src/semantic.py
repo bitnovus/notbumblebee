@@ -10,15 +10,43 @@ import anthropic
 from .assembler import load_clip
 
 
-def _llm(client, system: str, user: str) -> str:
-    """Call Claude Opus 4.6 and return the text response."""
+def _llm(client, system: str, user: str, model: str = "claude-sonnet-4-6") -> str:
+    """Call Claude and return the text response."""
     resp = client.messages.create(
-        model="claude-opus-4-6",
+        model=model,
         max_tokens=1024,
         system=system,
         messages=[{"role": "user", "content": user}],
     )
     return resp.content[0].text.strip()
+
+
+def _extract_json(text: str):
+    """Extract a JSON array from text that may contain prose around it."""
+    # Try code block first
+    if "```" in text:
+        block = text.split("```")[1]
+        if block.startswith("json"):
+            block = block[4:]
+        block = block.strip()
+        try:
+            return json.loads(block)
+        except json.JSONDecodeError:
+            pass
+
+    # Try to find a JSON array anywhere in the text
+    match = re.search(r'\[[\d,\s]*\]', text)
+    if match:
+        try:
+            return json.loads(match.group())
+        except json.JSONDecodeError:
+            pass
+
+    # Direct parse as last resort
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return []
 from .searcher import (
     _get_namespace,
     _get_text_embedding,
@@ -79,17 +107,9 @@ Examples:
 Output ONLY a JSON array of strings.""",
         user=message,
     )
-    if text.startswith("```"):
-        text = text.split("```")[1]
-        if text.startswith("json"):
-            text = text[4:]
-        text = text.strip()
-    try:
-        concepts = json.loads(text)
-        if isinstance(concepts, list) and concepts:
-            return concepts
-    except json.JSONDecodeError:
-        pass
+    concepts = _extract_json(text)
+    if isinstance(concepts, list) and concepts and all(isinstance(c, str) for c in concepts):
+        return concepts
     return [message]
 
 
@@ -136,9 +156,14 @@ def _search_candidates(message: str, limit: int = 30, client=None) -> list[dict]
         rows = _hybrid_search(concept, ns, limit=limit)
         all_rows.extend(rows)
 
-    # Also search the full message for good measure
+    # Also search the full message + individual key words for broader coverage
     if len(concepts) > 1:
         all_rows.extend(_hybrid_search(message, ns, limit=limit))
+    # Search individual content words to catch single-word matches
+    stop = {"i", "a", "an", "the", "to", "is", "it", "in", "of", "and", "my", "me", "we", "you", "us", "on", "at", "for", "but", "or", "so", "from", "are", "was", "be", "this", "that"}
+    for word in message.lower().split():
+        if word not in stop and len(word) > 3:
+            all_rows.extend(_hybrid_search(word, ns, limit=limit // 2))
 
     # Deduplicate by ID, check volume
     seen = set()
@@ -204,17 +229,7 @@ If this is impossible with the available clips, output [].
 Output ONLY a JSON array of clip numbers in the order they should play.""",
         user=f'Message to reconstruct: "{message}"\n\nAvailable clip segments:\n{candidate_list}',
     )
-    if pick_text.startswith("```"):
-        pick_text = pick_text.split("```")[1]
-        if pick_text.startswith("json"):
-            pick_text = pick_text[4:]
-        pick_text = pick_text.strip()
-
-    try:
-        picks = json.loads(pick_text)
-    except json.JSONDecodeError:
-        return None
-
+    picks = _extract_json(pick_text)
     if not picks:
         return None
 
@@ -271,29 +286,27 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
 
 Given a message and a list of available movie clip transcripts, pick 1-3 clips that BEST convey the intended meaning/emotion. The clips will be played in sequence.
 
+Think like Bumblebee from Transformers -- he plays radio/movie clips that FEEL right even when the words don't literally match. The audience understands through tone, context, and creative connection.
+
+Examples of great Bumblebee-style picks:
+- "I'm not afraid of you" → "And I'm not just gonna roll over" (defiance vibe)
+- "I like pancakes" → "I like ice cream a whole lot" (enjoying food vibe)
+- "Get out of here" → "We command you to depart and go!" (dramatic command)
+- "Take us to your leaders" → "Lead the way" (directive + authority)
+- "I love you" → "You mean everything to me" (deep feeling, not exact words)
+
 Rules:
-- Pick clips that a listener would understand as conveying the message
+- Pick clips that FEEL right -- thematic, emotional, or tonal match
 - Fewer clips is better (1 perfect clip > 3 mediocre ones)
-- The clips don't need the exact words, just the right feeling/meaning
-- Be creative: indirect expressions count (e.g. "I dare you" conveys "I'm not afraid")
-- AVOID clips that negate or deny the message (e.g. "it's not like we're aliens" is the OPPOSITE of "we are aliens")
-- You MUST pick at least 1 clip. Always find the best available option.
-- Avoid clips with vulgar/offensive content unless the original message is also vulgar.
+- Creative indirect connections are ENCOURAGED
+- AVOID clips that negate the message ("not afraid" ≠ "we are afraid")
+- You MUST pick at least 1. There is ALWAYS a best option. Never return [].
+- Avoid vulgar clips unless the original message is also vulgar.
 Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]""",
         user=f'Message: "{message}"\n\nAvailable clips:\n{candidate_list}',
     )
-    if pick_text.startswith("```"):
-        pick_text = pick_text.split("```")[1]
-        if pick_text.startswith("json"):
-            pick_text = pick_text[4:]
-        pick_text = pick_text.strip()
-
-    try:
-        picks = json.loads(pick_text)
-    except json.JSONDecodeError:
-        picks = []
-
-    print(f"  \033[32m\u2713\033[0m GPT picked {len(picks)} clip(s) ({time.time()-t0:.1f}s)\n")
+    picks = _extract_json(pick_text)
+    print(f"  \033[32m\u2713\033[0m picked {len(picks)} clip(s) ({time.time()-t0:.1f}s)\n")
 
     # Step 3: Build clips from GPT's picks (full clips, no trimming)
     clips = []
@@ -372,10 +385,7 @@ Output ONLY a JSON array of clip numbers, or [] if nothing works.""",
                         pick_text2 = pick_text2[4:]
                     pick_text2 = pick_text2.strip()
 
-                try:
-                    picks2 = json.loads(pick_text2)
-                except json.JSONDecodeError:
-                    picks2 = []
+                picks2 = _extract_json(pick_text2)
 
                 if not picks2:
                     # GPT says nothing works -- try fusing multiple clip segments
@@ -400,5 +410,19 @@ Output ONLY a JSON array of clip numbers, or [] if nothing works.""",
                         "transcript": c["transcript"],
                         "score": 1.0,
                     })
+
+    # Absolute last resort: if everything failed, use the first candidate
+    if not clips and candidates:
+        c = candidates[0]
+        audio = load_clip(c["id"], c["words"])
+        print(f"  \033[33m\u25cb\033[0m last resort: \"{c['transcript']}\"")
+        clips.append({
+            "phrase": message,
+            "audio": audio,
+            "source": "fuzzy",
+            "clip_path": c["id"],
+            "transcript": c["transcript"],
+            "score": 0.1,
+        })
 
     return clips
