@@ -11,14 +11,19 @@ from .assembler import load_clip
 
 
 def _llm(client, system: str, user: str, model: str = "claude-sonnet-4-6") -> str:
-    """Call Claude and return the text response."""
+    """Call Claude with adaptive thinking and return the text response."""
     resp = client.messages.create(
         model=model,
-        max_tokens=1024,
+        max_tokens=4096,
+        thinking={"type": "adaptive"},
         system=system,
         messages=[{"role": "user", "content": user}],
     )
-    return resp.content[0].text.strip()
+    # Return the last text block (thinking blocks come first)
+    for block in reversed(resp.content):
+        if block.type == "text":
+            return block.text.strip()
+    return ""
 
 
 def _extract_json(text: str):
@@ -97,12 +102,16 @@ def _split_at_pauses(words: list[dict], pause_ms: int = 250) -> list[list[dict]]
 def _concept_decompose(message: str, client) -> list[str]:
     """Use Claude to split a message into 1-3 searchable concepts."""
     text = _llm(client,
-        system="""Split this message into 1-3 key concepts for searching a movie clip database. Each concept should be a short phrase (2-5 words) representing a distinct idea in the message.
+        system="""Split this message into 2-3 search queries for a movie clip database. Each query targets a DIFFERENT aspect of the message -- the action, the subject, the emotion, etc.
+
+ALWAYS split into at least 2 concepts, even for short messages. One concept should cover the verb/action, another should cover the key noun/subject.
 
 Examples:
 "Take us to your leaders" → ["take us there", "leader president boss"]
+"Take us to the president" → ["take us there", "president white house"]
 "I love you but I have to go" → ["I love you", "I have to leave"]
-"Stop lying to me" → ["stop lying to me"]
+"We are aliens from outer space" → ["we are not from here", "aliens outer space"]
+"Stop lying to me" → ["stop lying", "tell me the truth"]
 
 Output ONLY a JSON array of strings.""",
         user=message,
@@ -149,21 +158,25 @@ def _search_candidates(message: str, limit: int = 30, client=None) -> list[dict]
     else:
         concepts = [message]
 
-    # Step 2: Hybrid search per concept
+    # Step 2: Hybrid search per concept -- interleave results to ensure each concept
+    # gets fair representation in the final candidate list
     print(f"  \033[2mConcepts: {concepts}\033[0m")
-    all_rows = []
+    per_concept_rows = []
     for concept in concepts:
         rows = _hybrid_search(concept, ns, limit=limit)
-        all_rows.extend(rows)
+        per_concept_rows.append(rows)
 
-    # Also search the full message + individual key words for broader coverage
+    # Interleave: take turns from each concept so both are represented
+    all_rows = []
+    max_len = max(len(r) for r in per_concept_rows) if per_concept_rows else 0
+    for i in range(max_len):
+        for rows in per_concept_rows:
+            if i < len(rows):
+                all_rows.append(rows[i])
+
+    # Also search the full message for broader coverage
     if len(concepts) > 1:
         all_rows.extend(_hybrid_search(message, ns, limit=limit))
-    # Search individual content words to catch single-word matches
-    stop = {"i", "a", "an", "the", "to", "is", "it", "in", "of", "and", "my", "me", "we", "you", "us", "on", "at", "for", "but", "or", "so", "from", "are", "was", "be", "this", "that"}
-    for word in message.lower().split():
-        if word not in stop and len(word) > 3:
-            all_rows.extend(_hybrid_search(word, ns, limit=limit // 2))
 
     # Deduplicate by ID, check volume
     seen = set()
@@ -297,7 +310,7 @@ Examples of great Bumblebee-style picks:
 
 Rules:
 - Pick clips that FEEL right -- thematic, emotional, or tonal match
-- Fewer clips is better (1 perfect clip > 3 mediocre ones)
+- If the message has multiple ideas, use 2 clips to cover both. One clip per concept is ideal.
 - Creative indirect connections are ENCOURAGED
 - AVOID clips that negate the message ("not afraid" ≠ "we are afraid")
 - You MUST pick at least 1. There is ALWAYS a best option. Never return [].
