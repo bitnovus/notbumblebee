@@ -13,6 +13,7 @@ from elevenlabs import ElevenLabs
 from .assembler import assemble, save_output
 from .decomposer import decompose_and_match
 from .semantic import decompose_and_match_semantic
+from .lofi import generate_lofi
 
 
 def _normalize(text: str) -> str:
@@ -42,16 +43,41 @@ def _transcribe_output(path: Path) -> str:
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python -m src [--literal] \"Your message here\"")
+        print("Usage: python -m src [--literal|--lofi|--lucky] \"Your message here\"")
         sys.exit(1)
 
     literal_mode = "--literal" in sys.argv
-    args = [a for a in sys.argv[1:] if a != "--literal"]
+    lofi_mode = "--lofi" in sys.argv
+    lucky_mode = "--lucky" in sys.argv
+    args = [a for a in sys.argv[1:] if a not in ("--literal", "--lofi", "--lucky")]
     message = " ".join(args)
 
-    mode_label = "literal" if literal_mode else "bumblebee"
+    mode_label = "literal" if literal_mode else "lofi" if lofi_mode else "lucky" if lucky_mode else "bumblebee"
     print(f"\n  \033[1mnotbumblebee\033[0m  \033[2m({mode_label})\033[0m")
-    print(f"  \033[2m\"{message}\"\033[0m\n")
+    if message:
+        print(f"  \033[2m\"{message}\"\033[0m\n")
+    else:
+        print()
+
+    if lofi_mode or lucky_mode:
+        t0 = time.time()
+        audio, metadata = generate_lofi(message=message if lofi_mode else None, lucky=lucky_mode)
+        if audio is None:
+            print("  \033[31mFailed to generate\033[0m")
+            sys.exit(1)
+        name = hashlib.md5((message or "lucky").encode()).hexdigest()[:8]
+        out_path = Path("output") / f"{name}_lofi.mp3"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        audio.export(str(out_path), format="mp3")
+        print(f"\n  \033[1mOutput:\033[0m {out_path}")
+        print(f"  \033[2mClip: \"{metadata.get('clip_transcript', '')}\"\033[0m")
+        print(f"  \033[2mMood: {metadata.get('mood_prompt', '')}\033[0m")
+        print(f"  \033[2m{len(audio)}ms ({time.time()-t0:.1f}s)\033[0m\n")
+        try:
+            subprocess.run(["afplay", str(out_path)], check=True)
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            pass
+        return
 
     # Step 1: Decomposition + matching
     t0 = time.time()

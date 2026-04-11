@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from .assembler import assemble, save_output
 from .decomposer import decompose_and_match
 from .semantic import decompose_and_match_semantic
+from .lofi import generate_lofi
 
 app = FastAPI(title="notbumblebee")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -184,6 +185,32 @@ def generate(body: dict):
 
         def worker():
             try:
+                if mode == "lofi" or mode == "lucky":
+                    lofi_audio, lofi_meta = generate_lofi(
+                        message=message if mode == "lofi" else None,
+                        lucky=(mode == "lucky"),
+                    )
+                    if lofi_audio is None:
+                        log_q.put(("error", "Failed to generate lo-fi track"))
+                        return
+
+                    name = hashlib.md5((message or "lucky").encode()).hexdigest()[:8]
+                    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+                    mp3_path = OUTPUT_DIR / f"{name}_lofi.mp3"
+                    lofi_audio.export(str(mp3_path), format="mp3")
+
+                    log_q.put(("result", {
+                        "audio_url": f"/output/{mp3_path.name}",
+                        "duration_ms": len(lofi_audio),
+                        "clip_count": 1,
+                        "total_segments": 1,
+                        "timeline": [{"phrase": lofi_meta.get("clip_transcript", ""), "source": "lofi", "clip_path": lofi_meta.get("clip_path"), "transcript": lofi_meta.get("clip_transcript", ""), "start_ms": 0, "end_ms": len(lofi_audio), "score": 1.0}],
+                        "transcription": lofi_meta.get("clip_transcript", ""),
+                        "candidates": [],
+                        "mood": lofi_meta.get("mood_prompt", ""),
+                    }))
+                    return
+
                 if mode == "literal":
                     clips = decompose_and_match(message)
                 else:

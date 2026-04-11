@@ -309,6 +309,30 @@ body::before{
   transform:translateY(0);
 }
 
+#lucky-btn{
+  background:transparent;
+  color:var(--amber);
+  border:1px solid var(--amber-dim);
+  padding:14px 24px;
+  font-family:var(--mono);
+  font-size:0.75rem;
+  letter-spacing:0.08em;
+  border-radius:6px;
+  cursor:pointer;
+  transition:all 0.15s;
+  white-space:nowrap;
+}
+
+#lucky-btn:hover{
+  background:rgba(232,164,48,0.1);
+  border-color:var(--amber);
+}
+
+#lucky-btn:disabled{
+  opacity:0.4;
+  cursor:not-allowed;
+}
+
 #generate-btn:disabled{
   opacity:0.4;
   cursor:not-allowed;
@@ -599,11 +623,13 @@ body::before{
 
   <div class="mode-toggle">
     <button class="mode-btn active" data-mode="bumblebee">Movie Speak</button>
+    <button class="mode-btn" data-mode="lofi">Lo-fi</button>
     <button class="mode-btn" data-mode="literal">Literal</button>
   </div>
 
   <div class="actions">
     <button id="generate-btn">Speak</button>
+    <button id="lucky-btn">I'm Feeling Lucky</button>
   </div>
 
   <div class="status" id="status"></div>
@@ -794,6 +820,7 @@ async function doGenerate() {
   generateBtn.disabled = true;
   generateBtn.classList.add('loading');
   generateBtn.textContent = '';
+  luckyBtn.disabled = true;
   statusEl.textContent = 'Searching movie clips...';
   statusEl.className = 'status';
   playerEl.classList.remove('visible');
@@ -905,10 +932,21 @@ async function doGenerate() {
     generateBtn.disabled = false;
     generateBtn.classList.remove('loading');
     generateBtn.textContent = 'Speak';
+    luckyBtn.disabled = false;
   }
 }
 
 generateBtn.addEventListener('click', doGenerate);
+
+const luckyBtn = document.getElementById('lucky-btn');
+luckyBtn.addEventListener('click', () => {
+  // Override mode to lucky for this request
+  const origMode = currentMode;
+  currentMode = 'lucky';
+  input.value = '';
+  doGenerate();
+  currentMode = origMode;
+});
 
 // Mode toggle
 document.querySelectorAll('.mode-btn').forEach(btn => {
