@@ -147,7 +147,7 @@ def assemble(
         position_ms = len(final)
 
     # Pad the end so MP3 encoding doesn't chop the last clip
-    final += AudioSegment.silent(duration=200)
+    final += AudioSegment.silent(duration=500)
 
     return final, timeline
 

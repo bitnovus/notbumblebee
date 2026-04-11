@@ -163,4 +163,50 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
                 "score": 0,
             })
 
+    # QA: transcribe output and verify it conveys the intended meaning
+    # If a clip doesn't make sense, replace with TTS backfill
+    print(f"\n  \033[36mQA check...\033[0m")
+    assembled_transcripts = [c["transcript"] for c in clips]
+    combined = " / ".join(assembled_transcripts)
+
+    qa_resp = client.chat.completions.create(
+        model="gpt-5.4",
+        messages=[
+            {"role": "system", "content": "You verify if assembled movie clips convey the intended message. For each clip, answer YES if it reasonably conveys the intended meaning, or NO if it's nonsensical or unrelated. Output ONLY a JSON array of booleans, one per clip."},
+            {"role": "user", "content": f"Intended message: \"{message}\"\n\nClips found:\n" + "\n".join(f"{i+1}. [{beats[i].get('beat', '?')}] \"{c['transcript']}\"" for i, c in enumerate(clips))},
+        ],
+        temperature=0,
+    )
+
+    qa_text = qa_resp.choices[0].message.content.strip()
+    if qa_text.startswith("```"):
+        qa_text = qa_text.split("```")[1]
+        if qa_text.startswith("json"):
+            qa_text = qa_text[4:]
+        qa_text = qa_text.strip()
+
+    try:
+        qa_results = json.loads(qa_text)
+    except json.JSONDecodeError:
+        qa_results = [True] * len(clips)
+
+    for i, (ok, clip) in enumerate(zip(qa_results, clips)):
+        if ok:
+            print(f"  \033[32m\u2713\033[0m \"{clip['transcript']}\" makes sense")
+        else:
+            print(f"  \033[31m\u2717\033[0m \"{clip['transcript']}\" doesn't convey intent, replacing...")
+            beat = beats[i] if i < len(beats) else {}
+            fallback = beat.get("queries", [message])[0]
+            t0 = time.time()
+            audio = generate_backfill(fallback)
+            clips[i] = {
+                "phrase": clip["phrase"],
+                "audio": audio,
+                "source": "backfill",
+                "clip_path": None,
+                "transcript": fallback,
+                "score": 0,
+            }
+            print(f"    \033[32m\u2713\033[0m TTS: \"{fallback}\" ({time.time()-t0:.1f}s)")
+
     return clips
