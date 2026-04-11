@@ -1,10 +1,10 @@
-"""Hybrid search against turbopuffer: BM25 on transcripts + CLAP vector ANN."""
+"""Tiered search against turbopuffer: BM25 → fuzzy BM25 → CLAP vector ANN."""
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
-import numpy as np
 import turbopuffer
 
 
@@ -13,11 +13,11 @@ class SearchResult:
     path: str
     transcript: str
     score: float
-    span_score: float  # 0-1, how well the best word span matches the query phrase
+    span_score: float
     words: list[dict]
     duration_ms: int
-    source: str  # "bm25", "clap", or "hybrid"
-    is_sentence_final: bool = False  # True if matched span ends at the clip's last word
+    tier: str  # "exact", "fuzzy", "semantic"
+    is_sentence_final: bool = False
 
 
 # Lazy-loaded CLAP model singleton
@@ -34,7 +34,6 @@ def _get_clap_model():
 
 
 def _get_text_embedding(text: str) -> list[float]:
-    """Get CLAP text embedding for a search phrase."""
     model = _get_clap_model()
     emb = model.get_text_embedding([text], use_tensor=False)
     return emb[0].tolist()
@@ -48,36 +47,7 @@ def _get_namespace():
     return tpuf.namespace("notbumblebee")
 
 
-def _reciprocal_rank_fusion(
-    bm25_results: list[dict], clap_results: list[dict], k: int = 60
-) -> list[dict]:
-    """Combine BM25 and CLAP results using reciprocal rank fusion."""
-    scores = {}
-    all_items = {}
-
-    for rank, item in enumerate(bm25_results):
-        path = item["id"]
-        scores[path] = scores.get(path, 0) + 1.0 / (k + rank + 1)
-        all_items[path] = item
-
-    for rank, item in enumerate(clap_results):
-        path = item["id"]
-        scores[path] = scores.get(path, 0) + 1.0 / (k + rank + 1)
-        all_items[path] = item
-
-    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    results = []
-    for path, score in ranked:
-        item = all_items[path]
-        item["rrf_score"] = score
-        results.append(item)
-
-    return results
-
-
 def _normalize(text: str) -> str:
-    """Lowercase and strip punctuation for fuzzy matching."""
-    import re
     return re.sub(r'[^\w\s]', '', text.lower()).strip()
 
 
@@ -89,15 +59,41 @@ _FUNCTION_WORDS = {
 
 
 def _content_words(text: str) -> list[str]:
-    """Extract content words (non-function words) from text."""
     return [w for w in _normalize(text).split() if w not in _FUNCTION_WORDS]
 
 
-def _find_best_span(phrase: str, words: list[dict]) -> tuple[list[dict], str, float]:
-    """Find the best contiguous span of words in the clip that matches the phrase.
+def _contiguous_overlap(phrase: str, transcript: str) -> float:
+    """1.0 if phrase words appear as contiguous subsequence in transcript, else 0.0."""
+    p_words = _normalize(phrase).split()
+    t_words = _normalize(transcript).split()
+    if not p_words:
+        return 1.0
+    for start in range(len(t_words) - len(p_words) + 1):
+        if t_words[start:start + len(p_words)] == p_words:
+            return 1.0
+    return 0.0
 
-    Returns (matched_words, matched_text, overlap_score).
-    """
+
+def _ordered_overlap(phrase: str, transcript: str) -> float:
+    """Fraction of phrase words found in order (not necessarily contiguous) in transcript."""
+    p_words = _normalize(phrase).split()
+    t_words = _normalize(transcript).split()
+    if not p_words:
+        return 1.0
+    t_idx = 0
+    matched = 0
+    for pw in p_words:
+        while t_idx < len(t_words):
+            if t_words[t_idx] == pw:
+                matched += 1
+                t_idx += 1
+                break
+            t_idx += 1
+    return matched / len(p_words)
+
+
+def _find_best_span(phrase: str, words: list[dict]) -> tuple[list[dict], str, float]:
+    """Find the best contiguous span of words in the clip matching the phrase."""
     phrase_tokens = _normalize(phrase).split()
     if not phrase_tokens or not words:
         return words, phrase, 0.0
@@ -106,16 +102,12 @@ def _find_best_span(phrase: str, words: list[dict]) -> tuple[list[dict], str, fl
     best_start = 0
     best_end = len(words)
 
-    # Try every contiguous window of words
     for start in range(len(words)):
         for end in range(start + 1, min(start + len(phrase_tokens) + 3, len(words) + 1)):
             window_tokens = [_normalize(w["text"]) for w in words[start:end]]
-            # Count how many phrase tokens appear in the window
             overlap = sum(1 for t in phrase_tokens if t in window_tokens)
-            # Penalize windows that are much longer than the phrase
             length_penalty = len(phrase_tokens) / max(len(window_tokens), 1)
             score = (overlap / max(len(phrase_tokens), 1)) * min(length_penalty, 1.0)
-
             if score > best_score:
                 best_score = score
                 best_start = start
@@ -126,74 +118,94 @@ def _find_best_span(phrase: str, words: list[dict]) -> tuple[list[dict], str, fl
     return matched_words, matched_text, best_score
 
 
-def search(phrase: str, limit: int = 5, prefer_final: bool = False) -> list[SearchResult]:
-    """Hybrid search for a phrase: BM25 on transcript + CLAP vector ANN.
+def _check_sentence_final(matched_words, all_words):
+    return (len(all_words) > 0 and len(matched_words) > 0
+            and matched_words[-1].get("end") == all_words[-1].get("end")
+            and matched_words[-1].get("text") == all_words[-1].get("text"))
 
-    If prefer_final=True, boost results where the matched span ends at the
-    last word of the clip (natural sentence-ending intonation).
+
+def _rows_to_results(rows, phrase, tier, prefer_final=False):
+    """Convert turbopuffer rows to SearchResult list."""
+    results = []
+    for r in rows:
+        d = r.model_dump()
+        transcript = d.get("transcript", "")
+        all_words = json.loads(d.get("words_json", "[]"))
+        matched_words, matched_text, span_score = _find_best_span(phrase, all_words)
+        is_final = _check_sentence_final(matched_words, all_words)
+
+        score = d.get("$dist", 0) * (0.5 + 0.5 * span_score)
+        if prefer_final and is_final:
+            score *= 1.5
+
+        results.append(SearchResult(
+            path=d.get("id", ""),
+            transcript=matched_text,
+            score=score,
+            span_score=span_score,
+            words=matched_words,
+            duration_ms=d.get("duration_ms", 0),
+            tier=tier,
+            is_sentence_final=is_final,
+        ))
+    return results
+
+
+def search_tiered(phrase: str, limit: int = 5, prefer_final: bool = False) -> list[SearchResult]:
+    """Tiered search: exact BM25 → fuzzy BM25 → CLAP semantic.
+
+    Each tier uses different turbopuffer capabilities:
+    - Tier 1 (exact): BM25 full-text search, contiguous word match
+    - Tier 2 (fuzzy): BM25 + attribute filtering (word_count), relaxed overlap
+    - Tier 3 (semantic): CLAP vector ANN + attribute filtering
     """
     ns = _get_namespace()
-
     fetch = limit * 4 if prefer_final else limit * 2
+    phrase_word_count = len(phrase.split())
 
-    # BM25 search
+    # === TIER 1: Exact BM25 match ===
     bm25_raw = ns.query(
         rank_by=("transcript", "BM25", phrase),
         limit=fetch,
         include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
     )
 
-    # CLAP vector search
+    results = _rows_to_results(bm25_raw.rows, phrase, "exact", prefer_final)
+    exact = [r for r in results if _contiguous_overlap(phrase, r.transcript) >= 1.0]
+    if exact:
+        exact.sort(key=lambda r: r.score, reverse=True)
+        return exact[:limit]
+
+    # === TIER 2: Fuzzy BM25 + attribute filtering ===
+    # Use turbopuffer attribute filters to narrow by word count
+    fuzzy_raw = ns.query(
+        rank_by=("transcript", "BM25", phrase),
+        limit=fetch,
+        filters=("word_count", "Gte", max(1, phrase_word_count - 1)),
+        include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
+    )
+
+    results = _rows_to_results(fuzzy_raw.rows, phrase, "fuzzy", prefer_final)
+    fuzzy = [r for r in results if _ordered_overlap(phrase, r.transcript) >= 0.8]
+    if fuzzy:
+        fuzzy.sort(key=lambda r: r.score, reverse=True)
+        return fuzzy[:limit]
+
+    # === TIER 3: Semantic CLAP vector search + attribute filtering ===
     text_vec = _get_text_embedding(phrase)
     clap_raw = ns.query(
         rank_by=("vector", "ANN", text_vec),
         limit=fetch,
+        filters=("word_count", "Gte", 1),
         include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
     )
 
-    # Convert to dicts for RRF
-    def to_dict(row):
-        d = row.model_dump()
-        return {
-            "id": d.get("id", ""),
-            "transcript": d.get("transcript", ""),
-            "words_json": d.get("words_json", "[]"),
-            "duration_ms": d.get("duration_ms", 0),
-            "dist": d.get("$dist", 0),
-        }
+    results = _rows_to_results(clap_raw.rows, phrase, "semantic", prefer_final)
+    # For semantic, accept anything with reasonable span score
+    semantic = [r for r in results if r.span_score >= 0.3]
+    if semantic:
+        semantic.sort(key=lambda r: r.score, reverse=True)
+        return semantic[:limit]
 
-    bm25_dicts = [to_dict(r) for r in bm25_raw.rows]
-    clap_dicts = [to_dict(r) for r in clap_raw.rows]
-
-    # Reciprocal rank fusion
-    fused = _reciprocal_rank_fusion(bm25_dicts, clap_dicts)
-
-    # For each result, find the best matching word span within the clip
-    results = []
-    for item in fused[:fetch]:
-        all_words = json.loads(item.get("words_json", "[]"))
-        matched_words, matched_text, span_score = _find_best_span(phrase, all_words)
-
-        # Check if matched span ends at the clip's last word
-        is_final = (len(all_words) > 0 and len(matched_words) > 0
-                     and matched_words[-1].get("end") == all_words[-1].get("end")
-                     and matched_words[-1].get("text") == all_words[-1].get("text"))
-
-        score = item.get("rrf_score", 0) * (0.5 + 0.5 * span_score)
-        if prefer_final and is_final:
-            score *= 1.5  # boost sentence-final clips
-
-        results.append(SearchResult(
-            path=item["id"],
-            transcript=matched_text,
-            score=score,
-            span_score=span_score,
-            words=matched_words,
-            duration_ms=item.get("duration_ms", 0),
-            source="hybrid",
-            is_sentence_final=is_final,
-        ))
-
-    # Re-sort by adjusted score and return top results
-    results.sort(key=lambda r: r.score, reverse=True)
-    return results[:limit]
+    # Nothing found at any tier
+    return []

@@ -419,16 +419,28 @@ body::before{
   filter:brightness(1.3);
 }
 
-.segment.clip{
+.segment.exact{
   background:rgba(74,222,128,0.15);
   color:var(--green);
   border-bottom:2px solid var(--green);
 }
 
-.segment.backfill{
-  background:rgba(96,165,250,0.12);
+.segment.fuzzy{
+  background:rgba(232,164,48,0.15);
+  color:var(--amber);
+  border-bottom:2px solid var(--amber);
+}
+
+.segment.semantic{
+  background:rgba(96,165,250,0.15);
   color:var(--blue);
   border-bottom:2px solid var(--blue);
+}
+
+.segment.backfill{
+  background:rgba(248,113,113,0.12);
+  color:var(--red);
+  border-bottom:2px solid var(--red);
 }
 
 .timeline-legend{
@@ -450,8 +462,10 @@ body::before{
   border-radius:2px;
 }
 
-.legend-dot.clip{background:var(--green)}
-.legend-dot.backfill{background:var(--blue)}
+.legend-dot.exact{background:var(--green)}
+.legend-dot.fuzzy{background:var(--amber)}
+.legend-dot.semantic{background:var(--blue)}
+.legend-dot.backfill{background:var(--red)}
 
 /* Footer */
 .footer{
@@ -509,7 +523,9 @@ body::before{
     <div class="timeline-label">Assembly timeline</div>
     <div class="timeline-segments" id="timeline-segments"></div>
     <div class="timeline-legend">
-      <div class="legend-item"><div class="legend-dot clip"></div>movie clip</div>
+      <div class="legend-item"><div class="legend-dot exact"></div>exact BM25</div>
+      <div class="legend-item"><div class="legend-dot fuzzy"></div>fuzzy BM25</div>
+      <div class="legend-item"><div class="legend-dot semantic"></div>CLAP semantic</div>
       <div class="legend-item"><div class="legend-dot backfill"></div>11labs backfill</div>
     </div>
   </div>
@@ -693,12 +709,17 @@ async function doGenerate() {
     const totalMs = data.duration_ms || 1;
     segmentsEl.innerHTML = data.timeline.map(t => {
       const pct = ((t.end_ms - t.start_ms) / totalMs * 100).toFixed(1);
-      const cls = t.source === 'clip' ? 'clip' : 'backfill';
-      return `<div class="segment ${cls}" style="flex:${pct}" title="${t.phrase} → ${t.transcript}">${t.phrase}</div>`;
+      return `<div class="segment ${t.source}" style="flex:${pct}" title="${t.phrase} → ${t.transcript} [${t.source}]">${t.phrase}</div>`;
     }).join('');
     timelineEl.classList.add('visible');
 
-    statusEl.textContent = `${data.clip_count}/${data.total_segments} segments from movie clips`;
+    const tiers = data.timeline.reduce((acc, t) => { acc[t.source] = (acc[t.source] || 0) + 1; return acc; }, {});
+    const parts = [];
+    if (tiers.exact) parts.push(`${tiers.exact} exact`);
+    if (tiers.fuzzy) parts.push(`${tiers.fuzzy} fuzzy`);
+    if (tiers.semantic) parts.push(`${tiers.semantic} semantic`);
+    if (tiers.backfill) parts.push(`${tiers.backfill} backfill`);
+    statusEl.textContent = parts.join(' / ');
     statusEl.className = 'status success';
   } catch (err) {
     statusEl.textContent = 'Failed to generate. Try again.';

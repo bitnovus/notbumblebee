@@ -4,7 +4,7 @@ prioritizing emotional-impact words for clip coverage."""
 import re
 import time
 
-from .searcher import search, _normalize
+from .searcher import search_tiered, _normalize, _contiguous_overlap, _ordered_overlap
 
 # Minimum span score to accept a clip match
 SPAN_THRESHOLD = 0.6
@@ -69,14 +69,19 @@ def _is_too_quiet(result) -> bool:
         return False
 
 
-def _try_match(phrase: str, prefer_final: bool = False) -> dict | None:
-    """Try to find a good clip for a phrase. Returns match dict or None."""
-    results = search(phrase, limit=10 if prefer_final else 5, prefer_final=prefer_final)
+def _try_match(phrase: str, prefer_final: bool = False, allow_semantic: bool = False) -> dict | None:
+    """Try to find a good clip using tiered search. Returns match dict or None.
+
+    By default only accepts exact/fuzzy matches (Tier 1-2).
+    Set allow_semantic=True to also accept CLAP vector matches (Tier 3).
+    """
+    results = search_tiered(phrase, limit=10 if prefer_final else 5, prefer_final=prefer_final)
     for r in results:
-        if r.span_score >= SPAN_THRESHOLD and _ordered_overlap(phrase, r.transcript) >= MIN_OVERLAP:
-            if _is_likely_singing(r) or _is_too_quiet(r):
-                continue
-            return {"result": r, "overlap": _ordered_overlap(phrase, r.transcript)}
+        if _is_likely_singing(r) or _is_too_quiet(r):
+            continue
+        if r.tier == "semantic" and not allow_semantic:
+            continue
+        return {"result": r, "overlap": 1.0 if r.tier == "exact" else 0.8}
     return None
 
 
@@ -133,16 +138,18 @@ def decompose_and_match(message: str) -> list[dict]:
             phrase = " ".join(words[pos:best_end])
             r = best_match["result"]
             audio = load_clip(r.path, r.words)
+            tier_colors = {"exact": "\033[32m", "fuzzy": "\033[33m", "semantic": "\033[34m"}
+            tc = tier_colors.get(r.tier, "\033[32m")
             final_tag = " \u23f9" if r.is_sentence_final else ""
             print(
-                f"  \033[32m\u2713\033[0m \"{phrase}\" "
+                f"  {tc}\u2713\033[0m \"{phrase}\" "
                 f"\u2192 \"{r.transcript}\" "
-                f"(span:{r.span_score:.0%}, match:{best_match['overlap']:.0%}){final_tag}"
+                f"[{r.tier}]{final_tag}"
             )
             clips.append({
                 "phrase": phrase,
                 "audio": audio,
-                "source": "clip",
+                "source": r.tier,  # "exact", "fuzzy", or "semantic"
                 "clip_path": r.path,
                 "transcript": r.transcript,
                 "score": r.score,
@@ -167,26 +174,45 @@ def decompose_and_match(message: str) -> list[dict]:
                 pos += 1
 
             backfill_phrase = " ".join(words[backfill_start:pos])
-            # If this is the last segment, match the sentence's tone
+
+            # Tier 3: try semantic CLAP match before TTS backfill
             is_last_segment = (pos >= n)
-            tts_phrase = backfill_phrase
-            if is_last_segment and is_question:
-                tts_phrase = backfill_phrase + "?"
-            elif is_last_segment:
-                tts_phrase = backfill_phrase + "."
-            t0 = time.time()
-            audio = generate_backfill(tts_phrase)
-            print(
-                f"  \033[33m\u25cb\033[0m \"{backfill_phrase}\" "
-                f"\u2192 TTS ({time.time()-t0:.1f}s)"
-            )
-            clips.append({
-                "phrase": backfill_phrase,
-                "audio": audio,
-                "source": "backfill",
-                "clip_path": None,
-                "transcript": backfill_phrase,
-                "score": 0,
-            })
+            semantic_match = _try_match(backfill_phrase, prefer_final=is_last_segment, allow_semantic=True)
+            if semantic_match and not (is_last_segment and not semantic_match["result"].is_sentence_final):
+                r = semantic_match["result"]
+                audio = load_clip(r.path, r.words)
+                print(
+                    f"  \033[34m\u2713\033[0m \"{backfill_phrase}\" "
+                    f"\u2192 \"{r.transcript}\" [{r.tier}]"
+                )
+                clips.append({
+                    "phrase": backfill_phrase,
+                    "audio": audio,
+                    "source": r.tier,
+                    "clip_path": r.path,
+                    "transcript": r.transcript,
+                    "score": r.score,
+                })
+            else:
+                # Tier 4: TTS backfill
+                tts_phrase = backfill_phrase
+                if is_last_segment and is_question:
+                    tts_phrase = backfill_phrase + "?"
+                elif is_last_segment:
+                    tts_phrase = backfill_phrase + "."
+                t0 = time.time()
+                audio = generate_backfill(tts_phrase)
+                print(
+                    f"  \033[31m\u25cb\033[0m \"{backfill_phrase}\" "
+                    f"\u2192 TTS ({time.time()-t0:.1f}s)"
+                )
+                clips.append({
+                    "phrase": backfill_phrase,
+                    "audio": audio,
+                    "source": "backfill",
+                    "clip_path": None,
+                    "transcript": backfill_phrase,
+                    "score": 0,
+                })
 
     return clips
