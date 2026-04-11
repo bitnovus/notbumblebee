@@ -365,7 +365,7 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]""",
         print(f"  \033[2mSelected: \"{combined_transcript}\"\033[0m")
 
         verdict = _llm(client,
-            system="You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea. Answer NO if: (1) the clips are completely nonsensical/unrelated, (2) the clips convey the OPPOSITE meaning (watch for negations like 'not', 'never', 'don't' that flip the meaning), or (3) the clips DENY or DISMISS the very thing the message is asserting. Output ONLY 'YES' or 'NO'.",
+            system="You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea -- even loosely. Only answer NO if the clips are completely nonsensical gibberish with zero thematic connection. Be generous -- Bumblebee communicates through vibes, not exact meaning. Output ONLY 'YES' or 'NO'.",
             user=f'Intended: "{message}"\nSelected clips: "{combined_transcript}"',
         ).upper()
         print(f"  ({time.time()-t0:.1f}s)")
