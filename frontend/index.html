@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>notbumblebee</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+
+:root{
+  --bg:#0a0a0c;
+  --surface:#131318;
+  --surface2:#1a1a22;
+  --border:#2a2a35;
+  --text:#e8e4dd;
+  --text-dim:#706e68;
+  --amber:#e8a430;
+  --amber-dim:#b87a1a;
+  --green:#4ade80;
+  --red:#f87171;
+  --blue:#60a5fa;
+  --mono:'Space Mono',monospace;
+  --serif:'Instrument Serif',Georgia,serif;
+}
+
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--mono);
+  min-height:100vh;
+  overflow-x:hidden;
+}
+
+/* Scanline overlay */
+body::after{
+  content:'';
+  position:fixed;
+  inset:0;
+  background:repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.08) 2px,
+    rgba(0,0,0,0.08) 4px
+  );
+  pointer-events:none;
+  z-index:999;
+}
+
+/* Warm CRT glow */
+body::before{
+  content:'';
+  position:fixed;
+  inset:0;
+  background:radial-gradient(ellipse at 50% 40%, rgba(232,164,48,0.03) 0%, transparent 70%);
+  pointer-events:none;
+  z-index:998;
+}
+
+.container{
+  max-width:720px;
+  margin:0 auto;
+  padding:60px 24px 120px;
+}
+
+/* Header */
+.header{
+  margin-bottom:48px;
+  text-align:center;
+}
+
+.logo{
+  font-family:var(--serif);
+  font-size:3.2rem;
+  font-style:italic;
+  color:var(--amber);
+  letter-spacing:-0.02em;
+  line-height:1;
+  margin-bottom:8px;
+  text-shadow:0 0 40px rgba(232,164,48,0.3);
+}
+
+.tagline{
+  font-size:0.7rem;
+  color:var(--text-dim);
+  letter-spacing:0.15em;
+  text-transform:uppercase;
+}
+
+/* Frequency band decoration */
+.freq-band{
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  gap:3px;
+  height:24px;
+  margin:20px 0 0;
+  opacity:0.4;
+}
+
+.freq-bar{
+  width:3px;
+  background:var(--amber);
+  border-radius:1px;
+  animation:freq-pulse 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes freq-pulse{
+  0%{opacity:0.3;height:4px}
+  100%{opacity:1;height:20px}
+}
+
+/* Input area */
+.input-area{
+  position:relative;
+  margin-bottom:24px;
+}
+
+.input-wrapper{
+  position:relative;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:8px;
+  transition:border-color 0.2s;
+}
+
+.input-wrapper:focus-within{
+  border-color:var(--amber-dim);
+  box-shadow:0 0 0 1px var(--amber-dim),0 0 30px rgba(232,164,48,0.05);
+}
+
+#message-input{
+  width:100%;
+  background:transparent;
+  border:none;
+  color:var(--text);
+  font-family:var(--mono);
+  font-size:1rem;
+  padding:16px 20px;
+  outline:none;
+  line-height:1.5;
+}
+
+#message-input::placeholder{
+  color:var(--text-dim);
+  font-style:italic;
+}
+
+/* Coverage display */
+.coverage{
+  padding:0 20px 14px;
+  min-height:28px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 6px;
+  font-size:0.8rem;
+}
+
+.cov-word{
+  padding:2px 6px;
+  border-radius:3px;
+  transition:all 0.15s;
+  border:1px solid transparent;
+}
+
+.cov-word.clip{
+  color:var(--green);
+  border-color:rgba(74,222,128,0.2);
+  background:rgba(74,222,128,0.06);
+}
+
+.cov-word.tts{
+  color:var(--red);
+  border-color:rgba(248,113,113,0.2);
+  background:rgba(248,113,113,0.06);
+}
+
+.cov-word.unknown{
+  color:var(--text-dim);
+}
+
+/* Suggestions */
+.suggestions{
+  position:absolute;
+  top:100%;
+  left:0;
+  right:0;
+  z-index:10;
+  margin-top:4px;
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:8px;
+  overflow:hidden;
+  display:none;
+  box-shadow:0 8px 32px rgba(0,0,0,0.5);
+}
+
+.suggestions.visible{
+  display:block;
+  animation:fade-in 0.12s ease-out;
+}
+
+@keyframes fade-in{
+  from{opacity:0;transform:translateY(-4px)}
+  to{opacity:1;transform:translateY(0)}
+}
+
+.suggestion{
+  padding:10px 20px;
+  cursor:pointer;
+  font-size:0.85rem;
+  color:var(--text-dim);
+  transition:all 0.1s;
+  border-bottom:1px solid rgba(255,255,255,0.03);
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+
+.suggestion:last-child{border-bottom:none}
+
+.suggestion:hover,.suggestion.active{
+  background:rgba(232,164,48,0.08);
+  color:var(--text);
+}
+
+.suggestion::before{
+  content:'';
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:var(--amber);
+  opacity:0;
+  transition:opacity 0.1s;
+}
+
+.suggestion:hover::before,.suggestion.active::before{
+  opacity:1;
+}
+
+/* Generate button */
+.actions{
+  display:flex;
+  gap:12px;
+  margin-bottom:32px;
+}
+
+#generate-btn{
+  flex:1;
+  background:var(--amber);
+  color:var(--bg);
+  border:none;
+  padding:14px 24px;
+  font-family:var(--mono);
+  font-size:0.85rem;
+  font-weight:700;
+  letter-spacing:0.08em;
+  text-transform:uppercase;
+  border-radius:6px;
+  cursor:pointer;
+  transition:all 0.15s;
+  position:relative;
+  overflow:hidden;
+}
+
+#generate-btn:hover{
+  background:#f0b040;
+  transform:translateY(-1px);
+  box-shadow:0 4px 20px rgba(232,164,48,0.3);
+}
+
+#generate-btn:active{
+  transform:translateY(0);
+}
+
+#generate-btn:disabled{
+  opacity:0.4;
+  cursor:not-allowed;
+  transform:none;
+  box-shadow:none;
+}
+
+#generate-btn.loading{
+  color:transparent;
+}
+
+#generate-btn.loading::after{
+  content:'';
+  position:absolute;
+  inset:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--bg);
+  font-size:0.8rem;
+  animation:dot-pulse 1s infinite;
+}
+
+@keyframes dot-pulse{
+  0%,100%{content:'TUNING . . .'}
+  33%{content:'TUNING . .'}
+  66%{content:'TUNING .'}
+}
+
+/* Status */
+.status{
+  text-align:center;
+  font-size:0.75rem;
+  color:var(--text-dim);
+  margin-bottom:24px;
+  min-height:20px;
+  transition:color 0.2s;
+}
+
+.status.success{color:var(--green)}
+.status.error{color:var(--red)}
+
+/* Audio player */
+.player{
+  display:none;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:8px;
+  padding:20px;
+  margin-bottom:24px;
+}
+
+.player.visible{display:block;animation:fade-in 0.3s ease-out}
+
+.player audio{
+  width:100%;
+  height:36px;
+  filter:sepia(0.3) saturate(1.5);
+}
+
+.player-meta{
+  display:flex;
+  justify-content:space-between;
+  margin-top:12px;
+  font-size:0.7rem;
+  color:var(--text-dim);
+}
+
+/* Timeline */
+.timeline{
+  display:none;
+}
+
+.timeline.visible{display:block;animation:fade-in 0.3s ease-out}
+
+.timeline-label{
+  font-size:0.65rem;
+  color:var(--text-dim);
+  letter-spacing:0.12em;
+  text-transform:uppercase;
+  margin-bottom:12px;
+}
+
+.timeline-segments{
+  display:flex;
+  gap:2px;
+  border-radius:6px;
+  overflow:hidden;
+  height:40px;
+  margin-bottom:8px;
+}
+
+.segment{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:0.65rem;
+  padding:0 8px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  cursor:default;
+  transition:filter 0.15s;
+  position:relative;
+}
+
+.segment:hover{
+  filter:brightness(1.3);
+}
+
+.segment.clip{
+  background:rgba(74,222,128,0.15);
+  color:var(--green);
+  border-bottom:2px solid var(--green);
+}
+
+.segment.backfill{
+  background:rgba(96,165,250,0.12);
+  color:var(--blue);
+  border-bottom:2px solid var(--blue);
+}
+
+.timeline-legend{
+  display:flex;
+  gap:16px;
+  font-size:0.65rem;
+  color:var(--text-dim);
+}
+
+.legend-item{
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+
+.legend-dot{
+  width:8px;
+  height:8px;
+  border-radius:2px;
+}
+
+.legend-dot.clip{background:var(--green)}
+.legend-dot.backfill{background:var(--blue)}
+
+/* Footer */
+.footer{
+  margin-top:60px;
+  text-align:center;
+  font-size:0.6rem;
+  color:var(--text-dim);
+  opacity:0.5;
+}
+
+.footer a{
+  color:var(--amber-dim);
+  text-decoration:none;
+}
+</style>
+</head>
+<body>
+
+<div class="container">
+  <header class="header">
+    <div class="logo">notbumblebee</div>
+    <div class="tagline">speak through movie clips</div>
+    <div class="freq-band" id="freq-band"></div>
+  </header>
+
+  <div class="input-area">
+    <div class="input-wrapper">
+      <input
+        id="message-input"
+        type="text"
+        placeholder="type a message..."
+        autocomplete="off"
+        spellcheck="false"
+      >
+      <div class="coverage" id="coverage"></div>
+    </div>
+    <div class="suggestions" id="suggestions"></div>
+  </div>
+
+  <div class="actions">
+    <button id="generate-btn">Speak</button>
+  </div>
+
+  <div class="status" id="status"></div>
+
+  <div class="player" id="player">
+    <audio id="audio" controls></audio>
+    <div class="player-meta">
+      <span id="meta-clips"></span>
+      <span id="meta-duration"></span>
+    </div>
+  </div>
+
+  <div class="timeline" id="timeline">
+    <div class="timeline-label">Assembly timeline</div>
+    <div class="timeline-segments" id="timeline-segments"></div>
+    <div class="timeline-legend">
+      <div class="legend-item"><div class="legend-dot clip"></div>movie clip</div>
+      <div class="legend-item"><div class="legend-dot backfill"></div>tts backfill</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    turbopuffer + elevenlabs + clap + apfel
+  </div>
+</div>
+
+<script>
+const input = document.getElementById('message-input');
+const suggestionsEl = document.getElementById('suggestions');
+const coverageEl = document.getElementById('coverage');
+const generateBtn = document.getElementById('generate-btn');
+const statusEl = document.getElementById('status');
+const playerEl = document.getElementById('player');
+const audioEl = document.getElementById('audio');
+const timelineEl = document.getElementById('timeline');
+const segmentsEl = document.getElementById('timeline-segments');
+const metaClips = document.getElementById('meta-clips');
+const metaDuration = document.getElementById('meta-duration');
+
+// Frequency band decoration
+const freqBand = document.getElementById('freq-band');
+for (let i = 0; i < 32; i++) {
+  const bar = document.createElement('div');
+  bar.className = 'freq-bar';
+  bar.style.animationDelay = `${Math.random() * 1.5}s`;
+  bar.style.animationDuration = `${0.8 + Math.random() * 1.2}s`;
+  freqBand.appendChild(bar);
+}
+
+// Debounce helper
+function debounce(fn, ms) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+// Fetch suggestions
+let activeSuggestion = -1;
+
+async function fetchSuggestions(q) {
+  try {
+    const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    renderSuggestions(data.suggestions || []);
+  } catch { renderSuggestions([]); }
+}
+
+function renderSuggestions(items) {
+  if (!items.length) {
+    suggestionsEl.classList.remove('visible');
+    return;
+  }
+  activeSuggestion = -1;
+  suggestionsEl.innerHTML = items.map((s, i) =>
+    `<div class="suggestion" data-index="${i}" data-text="${s}">${s}</div>`
+  ).join('');
+  suggestionsEl.classList.add('visible');
+
+  suggestionsEl.querySelectorAll('.suggestion').forEach(el => {
+    el.addEventListener('mousedown', e => {
+      e.preventDefault();
+      applySuggestion(el.dataset.text);
+    });
+  });
+}
+
+function applySuggestion(text) {
+  const val = input.value.trim();
+  input.value = val + (val ? ' ' : '') + text + ' ';
+  input.focus();
+  suggestionsEl.classList.remove('visible');
+  debouncedCoverage();
+}
+
+// Keyboard navigation for suggestions
+input.addEventListener('keydown', e => {
+  const items = suggestionsEl.querySelectorAll('.suggestion');
+  if (!items.length || !suggestionsEl.classList.contains('visible')) {
+    if (e.key === 'Enter') { e.preventDefault(); doGenerate(); }
+    return;
+  }
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    activeSuggestion = Math.min(activeSuggestion + 1, items.length - 1);
+    items.forEach((el, i) => el.classList.toggle('active', i === activeSuggestion));
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    activeSuggestion = Math.max(activeSuggestion - 1, -1);
+    items.forEach((el, i) => el.classList.toggle('active', i === activeSuggestion));
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (activeSuggestion >= 0) {
+      applySuggestion(items[activeSuggestion].dataset.text);
+    } else {
+      suggestionsEl.classList.remove('visible');
+      doGenerate();
+    }
+  } else if (e.key === 'Escape') {
+    suggestionsEl.classList.remove('visible');
+  }
+});
+
+// Fetch coverage
+async function fetchCoverage(q) {
+  if (!q.trim()) { coverageEl.innerHTML = ''; return; }
+  try {
+    const res = await fetch(`/api/coverage?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    coverageEl.innerHTML = (data.words || []).map(w =>
+      `<span class="cov-word ${w.has_clip ? 'clip' : 'tts'}">${w.word}</span>`
+    ).join('');
+  } catch { /* ignore */ }
+}
+
+const debouncedSuggest = debounce(q => fetchSuggestions(q), 200);
+const debouncedCoverage = debounce(() => fetchCoverage(input.value), 400);
+
+input.addEventListener('input', () => {
+  debouncedSuggest(input.value);
+  debouncedCoverage();
+});
+
+input.addEventListener('focus', () => {
+  if (input.value.trim()) debouncedSuggest(input.value);
+  else fetchSuggestions('');
+});
+
+input.addEventListener('blur', () => {
+  setTimeout(() => suggestionsEl.classList.remove('visible'), 150);
+});
+
+// Generate
+async function doGenerate() {
+  const message = input.value.trim();
+  if (!message) return;
+
+  generateBtn.disabled = true;
+  generateBtn.classList.add('loading');
+  generateBtn.textContent = '';
+  statusEl.textContent = 'Searching movie clips...';
+  statusEl.className = 'status';
+  playerEl.classList.remove('visible');
+  timelineEl.classList.remove('visible');
+
+  try {
+    const res = await fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    });
+
+    if (!res.ok) throw new Error('Generation failed');
+
+    const data = await res.json();
+
+    // Audio
+    audioEl.src = data.audio_url;
+    metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
+    metaDuration.textContent = `${(data.duration_ms / 1000).toFixed(1)}s`;
+    playerEl.classList.add('visible');
+
+    // Auto-play
+    audioEl.play().catch(() => {});
+
+    // Timeline
+    const totalMs = data.duration_ms || 1;
+    segmentsEl.innerHTML = data.timeline.map(t => {
+      const pct = ((t.end_ms - t.start_ms) / totalMs * 100).toFixed(1);
+      const cls = t.source === 'clip' ? 'clip' : 'backfill';
+      return `<div class="segment ${cls}" style="flex:${pct}" title="${t.phrase} → ${t.transcript}">${t.phrase}</div>`;
+    }).join('');
+    timelineEl.classList.add('visible');
+
+    statusEl.textContent = `${data.clip_count}/${data.total_segments} segments from movie clips`;
+    statusEl.className = 'status success';
+  } catch (err) {
+    statusEl.textContent = 'Failed to generate. Try again.';
+    statusEl.className = 'status error';
+  } finally {
+    generateBtn.disabled = false;
+    generateBtn.classList.remove('loading');
+    generateBtn.textContent = 'Speak';
+  }
+}
+
+generateBtn.addEventListener('click', doGenerate);
+</script>
+</body>
+</html>

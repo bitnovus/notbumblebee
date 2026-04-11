@@ -1,0 +1,11 @@
+.venv/
+data/transcripts.jsonl
+data/embeddings.npz
+data/sfx_cache/
+output/
+__pycache__/
+*.pyc
+.DS_Store
+vox_movies/
+vox_movies.tar.gz
+.env
