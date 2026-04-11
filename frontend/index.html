@@ -369,6 +369,29 @@ body::before{
   filter:sepia(0.3) saturate(1.5);
 }
 
+.player-transcription{
+  margin-top:14px;
+  padding:10px 14px;
+  background:rgba(232,164,48,0.06);
+  border:1px solid rgba(232,164,48,0.15);
+  border-radius:5px;
+  font-family:var(--serif);
+  font-style:italic;
+  font-size:1rem;
+  color:var(--amber);
+  line-height:1.5;
+}
+
+.player-transcription::before{
+  content:'\201C';
+  opacity:0.4;
+}
+
+.player-transcription::after{
+  content:'\201D';
+  opacity:0.4;
+}
+
 .player-meta{
   display:flex;
   justify-content:space-between;
@@ -506,7 +529,7 @@ body::before{
   </div>
 
   <div class="mode-toggle">
-    <button class="mode-btn active" data-mode="bumblebee">Bumblebee</button>
+    <button class="mode-btn active" data-mode="bumblebee">Movie Speak</button>
     <button class="mode-btn" data-mode="literal">Literal</button>
   </div>
 
@@ -518,6 +541,7 @@ body::before{
 
   <div class="player" id="player">
     <audio id="audio" controls></audio>
+    <div class="player-transcription" id="transcription"></div>
     <div class="player-meta">
       <span id="meta-clips"></span>
       <span id="meta-duration"></span>
@@ -551,6 +575,7 @@ const playerEl = document.getElementById('player');
 const audioEl = document.getElementById('audio');
 const timelineEl = document.getElementById('timeline');
 const segmentsEl = document.getElementById('timeline-segments');
+const transcriptionEl = document.getElementById('transcription');
 const metaClips = document.getElementById('meta-clips');
 const metaDuration = document.getElementById('meta-duration');
 
@@ -640,6 +665,10 @@ input.addEventListener('keydown', e => {
 // Fetch coverage
 async function fetchCoverage(q) {
   if (!q.trim()) { coverageEl.innerHTML = ''; return; }
+  if (currentMode === 'bumblebee') {
+    coverageEl.innerHTML = '<span class="cov-word unknown" style="font-style:italic">semantic matching — type and hit Speak</span>';
+    return;
+  }
   try {
     const res = await fetch(`/api/coverage?q=${encodeURIComponent(q)}`);
     const data = await res.json();
@@ -665,11 +694,13 @@ const debouncedSuggest = debounce(q => fetchSuggestions(q), 200);
 const debouncedCoverage = debounce(() => fetchCoverage(input.value), 1200);
 
 input.addEventListener('input', () => {
-  debouncedSuggest(input.value);
+  if (currentMode === 'literal') debouncedSuggest(input.value);
+  else suggestionsEl.classList.remove('visible');
   debouncedCoverage();
 });
 
 input.addEventListener('focus', () => {
+  if (currentMode !== 'literal') return;
   if (input.value.trim()) debouncedSuggest(input.value);
   else fetchSuggestions('');
 });
@@ -702,8 +733,9 @@ async function doGenerate() {
 
     const data = await res.json();
 
-    // Audio
+    // Audio + transcription
     audioEl.src = data.audio_url;
+    transcriptionEl.textContent = data.transcription || '';
     metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
     metaDuration.textContent = `${(data.duration_ms / 1000).toFixed(1)}s`;
     playerEl.classList.add('visible');
@@ -745,6 +777,9 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentMode = btn.dataset.mode;
+    suggestionsEl.classList.remove('visible');
+    coverageEl.innerHTML = '';
+    if (input.value.trim()) debouncedCoverage();
   });
 });
 

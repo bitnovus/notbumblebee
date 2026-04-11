@@ -178,7 +178,17 @@ def generate(body: dict):
     name = hashlib.md5(message.encode()).hexdigest()[:8]
     mp3_path, timeline_path = save_output(audio, timeline, name=name)
 
-    clip_count = sum(1 for c in clips if c["source"] == "clip")
+    clip_count = sum(1 for c in clips if c["source"] not in ("backfill",))
+
+    # Transcribe the output with ElevenLabs Scribe v2
+    from elevenlabs import ElevenLabs
+    el_client = ElevenLabs()
+    with open(mp3_path, "rb") as f:
+        scribe_resp = el_client.speech_to_text.convert(
+            file=f, model_id="scribe_v2",
+            timestamps_granularity="word", tag_audio_events=False,
+        )
+    heard = scribe_resp.text.strip() if scribe_resp.text else ""
 
     return {
         "audio_url": f"/output/{mp3_path.name}",
@@ -186,6 +196,7 @@ def generate(body: dict):
         "clip_count": clip_count,
         "total_segments": len(clips),
         "timeline": json.loads(timeline_path.read_text()),
+        "transcription": heard,
     }
 
 

@@ -18,39 +18,56 @@ from .searcher import (
 )
 
 
+def _expand_query(message: str) -> list[str]:
+    """Generate search variants: original + normalized contractions + sub-phrases."""
+    variants = [message]
+
+    # Expand common contractions/slang
+    expanded = message
+    for slang, formal in [
+        ("outta", "out of"), ("gonna", "going to"), ("wanna", "want to"),
+        ("gotta", "got to"), ("kinda", "kind of"), ("sorta", "sort of"),
+        ("dunno", "don't know"), ("lemme", "let me"), ("gimme", "give me"),
+    ]:
+        if slang in expanded.lower():
+            expanded = re.sub(re.escape(slang), formal, expanded, flags=re.IGNORECASE)
+    if expanded != message:
+        variants.append(expanded)
+
+    # Sub-phrases split on conjunctions
+    for v in list(variants):
+        parts = [p.strip() for p in re.split(r'\band\b|\bbut\b|\bbecause\b|,', v) if p.strip()]
+        for p in parts:
+            if p not in variants and p != v:
+                variants.append(p)
+
+    return variants
+
+
 def _search_candidates(message: str, limit: int = 30) -> list[dict]:
-    """Cast a wide net: BM25 + CLAP search, return deduplicated candidates with transcripts."""
+    """Cast a wide net: BM25 + text embedding search, return deduplicated candidates."""
     ns = _get_namespace()
 
-    # BM25 search on the full message
-    bm25_raw = ns.query(
-        rank_by=("transcript", "BM25", message),
-        limit=limit,
-        include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
-    )
+    queries = _expand_query(message)
 
-    # Also BM25 on individual key phrases (split on common conjunctions)
-    extra_queries = [p.strip() for p in re.split(r'\band\b|\bbut\b|\bbecause\b|,', message) if p.strip()]
-
-    all_rows = list(bm25_raw.rows)
-    for q in extra_queries:
-        if q == message:
-            continue
-        res = ns.query(
+    # BM25 search on all query variants
+    all_rows = []
+    for q in queries:
+        bm25_raw = ns.query(
             rank_by=("transcript", "BM25", q),
-            limit=limit // 2,
+            limit=limit,
             include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
         )
-        all_rows.extend(res.rows)
+        all_rows.extend(bm25_raw.rows)
 
-    # CLAP semantic search
+    # Text embedding semantic search
     text_vec = _get_text_embedding(message)
-    clap_raw = ns.query(
+    semantic_raw = ns.query(
         rank_by=("vector", "ANN", text_vec),
         limit=limit,
         include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
     )
-    all_rows.extend(clap_raw.rows)
+    all_rows.extend(semantic_raw.rows)
 
     # Deduplicate by ID, check volume
     seen = set()
@@ -71,7 +88,7 @@ def _search_candidates(message: str, limit: int = 30) -> list[dict]:
         all_words = json.loads(words_json)
         try:
             audio = load_clip(clip_id, all_words)
-            if audio.dBFS < -30:
+            if audio.dBFS < -35:
                 continue
         except Exception:
             continue
@@ -125,6 +142,7 @@ Rules:
 - The clips don't need the exact words, just the right feeling/meaning
 - Be creative: indirect expressions count (e.g. "I dare you" conveys "I'm not afraid")
 - You MUST pick at least 1 clip. Always find the best available option.
+- Avoid clips with vulgar/offensive content unless the original message is also vulgar.
 
 Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
             {"role": "user", "content": f'Message: "{message}"\n\nAvailable clips:\n{candidate_list}'},
@@ -146,24 +164,76 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
 
     print(f"  \033[32m\u2713\033[0m GPT picked {len(picks)} clip(s) ({time.time()-t0:.1f}s)\n")
 
-    # Step 3: Build clips from GPT's picks
+    # Step 3: Build clips from GPT's picks, with precision trimming
     clips = []
+    picked_candidates = []
     for pick_num in picks:
-        idx = pick_num - 1  # 1-indexed to 0-indexed
+        idx = pick_num - 1
         if idx < 0 or idx >= len(candidates):
             continue
+        picked_candidates.append(candidates[idx])
 
-        c = candidates[idx]
-        audio = load_clip(c["id"], c["words"])
-        print(f"  \033[32m\u2713\033[0m \"{c['transcript']}\"")
-        clips.append({
-            "phrase": message,
-            "audio": audio,
-            "source": "exact",
-            "clip_path": c["id"],
-            "transcript": c["transcript"],
-            "score": 1.0,
-        })
+    if picked_candidates:
+        # Ask GPT to trim each clip to just the meaningful words
+        trim_prompt_parts = []
+        for i, c in enumerate(picked_candidates):
+            words_numbered = " ".join(f"[{j+1}]{w['text']}" for j, w in enumerate(c["words"]))
+            trim_prompt_parts.append(f'Clip {i+1}: {words_numbered}')
+
+        trim_resp = client.chat.completions.create(
+            model="gpt-5.4",
+            messages=[
+                {"role": "system", "content": """You trim movie clips to their most impactful words.
+
+Given numbered words from each clip, pick the start and end word numbers to keep.
+Cut filler, preamble, and trailing words that weaken the message.
+Keep the core phrase that conveys the emotion.
+
+Output JSON array of [start, end] pairs (1-indexed, inclusive), one per clip.
+Example: [[3, 8]] means keep words 3 through 8 of clip 1.
+Example: [[1, 5], [2, 7]] for two clips."""},
+                {"role": "user", "content": f'Message: "{message}"\n\n' + "\n".join(trim_prompt_parts)},
+            ],
+            temperature=0,
+        )
+        trim_text = trim_resp.choices[0].message.content.strip()
+        if trim_text.startswith("```"):
+            trim_text = trim_text.split("```")[1]
+            if trim_text.startswith("json"):
+                trim_text = trim_text[4:]
+            trim_text = trim_text.strip()
+
+        try:
+            trim_ranges = json.loads(trim_text)
+        except json.JSONDecodeError:
+            trim_ranges = [[1, len(c["words"])] for c in picked_candidates]
+
+        for i, c in enumerate(picked_candidates):
+            # Apply trim
+            if i < len(trim_ranges):
+                start_idx = max(0, trim_ranges[i][0] - 1)  # 1-indexed to 0-indexed
+                end_idx = min(len(c["words"]), trim_ranges[i][1])
+                trimmed_words = c["words"][start_idx:end_idx]
+            else:
+                trimmed_words = c["words"]
+
+            trimmed_text = " ".join(w["text"] for w in trimmed_words)
+            audio = load_clip(c["id"], trimmed_words)
+
+            if trimmed_text != c["transcript"]:
+                print(f"  \033[32m\u2713\033[0m \"{c['transcript']}\"")
+                print(f"    \033[36m\u2702\033[0m trimmed to: \"{trimmed_text}\"")
+            else:
+                print(f"  \033[32m\u2713\033[0m \"{trimmed_text}\"")
+
+            clips.append({
+                "phrase": message,
+                "audio": audio,
+                "source": "exact",
+                "clip_path": c["id"],
+                "transcript": trimmed_text,
+                "score": 1.0,
+            })
 
     # Step 4: If GPT picked nothing, just use the first candidate
     if not clips and candidates:
@@ -178,5 +248,98 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
             "transcript": c["transcript"],
             "score": 0.5,
         })
+
+    # Step 5: QA -- transcribe the assembled output, feed back to GPT for approval
+    if clips:
+        from .assembler import assemble
+        from elevenlabs import ElevenLabs
+        import tempfile
+        from pydub import AudioSegment
+
+        print(f"\n  \033[36mQA transcribe...\033[0m")
+        t0 = time.time()
+        test_audio, _ = assemble(clips, transitions=False, crossfade_ms=0)
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
+            test_audio.export(f.name, format="mp3")
+            tmp_path = f.name
+
+        el_client = ElevenLabs()
+        with open(tmp_path, "rb") as f:
+            resp = el_client.speech_to_text.convert(
+                file=f, model_id="scribe_v2",
+                timestamps_granularity="word", tag_audio_events=False,
+            )
+        os.unlink(tmp_path)
+        heard = resp.text.strip() if resp.text else ""
+        print(f"  \033[2mHeard: \"{heard}\"\033[0m ({time.time()-t0:.1f}s)")
+
+        # Ask GPT: does this convey the message?
+        qa_resp = client.chat.completions.create(
+            model="gpt-5.4",
+            messages=[
+                {"role": "system", "content": "You verify if assembled movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clip expresses a similar emotion, feeling, or general idea -- it does NOT need to use the same words or even the same topic. Only answer NO if the clip is completely nonsensical or conveys the OPPOSITE meaning. Output ONLY 'YES' or 'NO'."},
+                {"role": "user", "content": f'Intended: "{message}"\nActual audio transcript: "{heard}"'},
+            ],
+            temperature=0,
+        )
+        verdict = qa_resp.choices[0].message.content.strip().upper()
+
+        if "YES" in verdict:
+            print(f"  \033[32m\u2713\033[0m QA passed")
+        else:
+            print(f"  \033[31m\u2717\033[0m QA failed -- re-picking...")
+
+            # Remove bad picks from candidates and ask GPT to try again
+            bad_ids = {c["clip_path"] for c in clips}
+            remaining = [c for c in candidates if c["id"] not in bad_ids]
+
+            if remaining:
+                candidate_list2 = "\n".join(
+                    f'{i+1}. "{c["transcript"]}"'
+                    for i, c in enumerate(remaining[:30])
+                )
+                resp2 = client.chat.completions.create(
+                    model="gpt-5.4",
+                    messages=[
+                        {"role": "system", "content": f"""You are selecting movie clips for a Bumblebee-style voice.
+
+Previous selection was rejected because the audio sounded like: "{heard}"
+which did NOT convey the intended message: "{message}"
+
+Pick different clips this time. Pick 1-2 that BEST convey the meaning.
+Be conservative -- only pick clips that a listener would actually understand as related to the message.
+If nothing fits well, pick the single least-bad option. Output ONLY a JSON array of clip numbers."""},
+                        {"role": "user", "content": f'Available clips:\n{candidate_list2}'},
+                    ],
+                    temperature=0.5,
+                )
+                pick_text2 = resp2.choices[0].message.content.strip()
+                if pick_text2.startswith("```"):
+                    pick_text2 = pick_text2.split("```")[1]
+                    if pick_text2.startswith("json"):
+                        pick_text2 = pick_text2[4:]
+                    pick_text2 = pick_text2.strip()
+
+                try:
+                    picks2 = json.loads(pick_text2)
+                except json.JSONDecodeError:
+                    picks2 = []
+
+                clips = []
+                for pick_num in picks2:
+                    idx = pick_num - 1
+                    if idx < 0 or idx >= len(remaining):
+                        continue
+                    c = remaining[idx]
+                    audio = load_clip(c["id"], c["words"])
+                    print(f"  \033[32m\u2713\033[0m retry: \"{c['transcript']}\"")
+                    clips.append({
+                        "phrase": message,
+                        "audio": audio,
+                        "source": "exact",
+                        "clip_path": c["id"],
+                        "transcript": c["transcript"],
+                        "score": 1.0,
+                    })
 
     return clips
