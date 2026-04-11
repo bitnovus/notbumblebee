@@ -55,38 +55,85 @@ def _split_at_pauses(words: list[dict], pause_ms: int = 250) -> list[list[dict]]
     return segments
 
 
-def _search_candidates(message: str, limit: int = 30) -> list[dict]:
-    """Cast a wide net: BM25 + text embedding search, return deduplicated candidates."""
-    ns = _get_namespace()
+def _concept_decompose(message: str, client) -> list[str]:
+    """Use GPT to split a message into 1-3 searchable concepts."""
+    resp = client.chat.completions.create(
+        model="gpt-5.4",
+        reasoning_effort="high",
+        messages=[
+            {"role": "system", "content": """Split this message into 1-3 key concepts for searching a movie clip database. Each concept should be a short phrase (2-5 words) representing a distinct idea in the message.
 
-    # Hybrid search: BM25 + text embedding ANN via turbopuffer multi_query
-    text_vec = _get_text_embedding(message)
+Examples:
+"Take us to your leaders" → ["take us there", "leader president boss"]
+"I love you but I have to go" → ["I love you", "I have to leave"]
+"Stop lying to me" → ["stop lying to me"]
+
+Output ONLY a JSON array of strings."""},
+            {"role": "user", "content": message},
+        ],
+        temperature=0.3,
+    )
+    text = resp.choices[0].message.content.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+        text = text.strip()
+    try:
+        concepts = json.loads(text)
+        if isinstance(concepts, list) and concepts:
+            return concepts
+    except json.JSONDecodeError:
+        pass
+    return [message]
+
+
+def _hybrid_search(query: str, ns, limit: int = 30):
+    """Single hybrid search: BM25 + ANN via turbopuffer multi_query with RRF."""
+    text_vec = _get_text_embedding(query)
     attrs = ["transcript", "words_json", "duration_ms", "word_count"]
 
     response = ns.multi_query(queries=[
-        {"rank_by": ("transcript", "BM25", message), "limit": limit, "include_attributes": attrs},
+        {"rank_by": ("transcript", "BM25", query), "limit": limit, "include_attributes": attrs},
         {"rank_by": ("vector", "ANN", text_vec), "limit": limit, "include_attributes": attrs},
     ])
 
-    bm25_rows = response.results[0].rows
-    ann_rows = response.results[1].rows
-
-    # Reciprocal rank fusion to combine both signals
     scores = {}
     row_map = {}
     k = 60
-    for rank, r in enumerate(bm25_rows):
+    for rank, r in enumerate(response.results[0].rows):
         rid = r.model_dump().get("id", "")
         scores[rid] = scores.get(rid, 0) + 1.0 / (k + rank + 1)
         row_map[rid] = r
-    for rank, r in enumerate(ann_rows):
+    for rank, r in enumerate(response.results[1].rows):
         rid = r.model_dump().get("id", "")
         scores[rid] = scores.get(rid, 0) + 1.0 / (k + rank + 1)
         row_map[rid] = r
 
-    # Sort by fused score
     ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    all_rows = [row_map[rid] for rid, _ in ranked]
+    return [row_map[rid] for rid, _ in ranked]
+
+
+def _search_candidates(message: str, limit: int = 30, client=None) -> list[dict]:
+    """RAG-style search: decompose into concepts, search each, merge candidates."""
+    ns = _get_namespace()
+
+    # Step 1: Concept decomposition
+    if client:
+        concepts = _concept_decompose(message, client)
+    else:
+        concepts = [message]
+
+    # Step 2: Hybrid search per concept
+    print(f"  \033[2mConcepts: {concepts}\033[0m")
+    all_rows = []
+    for concept in concepts:
+        rows = _hybrid_search(concept, ns, limit=limit)
+        all_rows.extend(rows)
+
+    # Also search the full message for good measure
+    if len(concepts) > 1:
+        all_rows.extend(_hybrid_search(message, ns, limit=limit))
 
     # Deduplicate by ID, check volume
     seen = set()
@@ -143,6 +190,7 @@ def _fuse_from_candidates(message: str, candidates: list[dict], client) -> list[
 
     resp = client.chat.completions.create(
         model="gpt-5.4",
+        reasoning_effort="high",
         messages=[
             {"role": "system", "content": """You are assembling a message by fusing multiple movie clip segments together, like a ransom note from movie dialogue.
 
@@ -197,10 +245,10 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
 
     client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
 
-    # Step 1: Search turbopuffer for candidates
-    print("  \033[36mScanning frequencies...\033[0m")
+    # Step 1: Concept decomposition + hybrid search per concept
+    print("  \033[36mDecomposing & scanning...\033[0m")
     t0 = time.time()
-    candidates = _search_candidates(message, limit=30)
+    candidates = _search_candidates(message, limit=30, client=client)
     print(f"  \033[32m\u2713\033[0m {len(candidates)} candidate clips ({time.time()-t0:.1f}s)\n")
 
     if not candidates:
@@ -222,6 +270,7 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
 
     resp = client.chat.completions.create(
         model="gpt-5.4",
+        reasoning_effort="high",
         messages=[
             {"role": "system", "content": """You are selecting movie clips for a Bumblebee-style voice that speaks through radio/movie clips.
 
@@ -232,6 +281,7 @@ Rules:
 - Fewer clips is better (1 perfect clip > 3 mediocre ones)
 - The clips don't need the exact words, just the right feeling/meaning
 - Be creative: indirect expressions count (e.g. "I dare you" conveys "I'm not afraid")
+- AVOID clips that negate or deny the message (e.g. "it's not like we're aliens" is the OPPOSITE of "we are aliens")
 - You MUST pick at least 1 clip. Always find the best available option.
 - Avoid clips with vulgar/offensive content unless the original message is also vulgar.
 Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
@@ -296,8 +346,9 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
 
         qa_resp = client.chat.completions.create(
             model="gpt-5.4",
+        reasoning_effort="high",
             messages=[
-                {"role": "system", "content": "You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea -- they do NOT need to use the same words or even the same topic. Only answer NO if the clips are completely nonsensical or convey the OPPOSITE meaning. Output ONLY 'YES' or 'NO'."},
+                {"role": "system", "content": "You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea. Answer NO if: (1) the clips are completely nonsensical/unrelated, (2) the clips convey the OPPOSITE meaning (watch for negations like 'not', 'never', 'don't' that flip the meaning), or (3) the clips DENY or DISMISS the very thing the message is asserting. Output ONLY 'YES' or 'NO'."},
                 {"role": "user", "content": f'Intended: "{message}"\nSelected clips: "{combined_transcript}"'},
             ],
             temperature=0,
@@ -321,6 +372,7 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
                 )
                 resp2 = client.chat.completions.create(
                     model="gpt-5.4",
+        reasoning_effort="high",
                     messages=[
                         {"role": "system", "content": f"""You are selecting movie clips for a Bumblebee-style voice.
 
