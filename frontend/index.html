@@ -505,6 +505,11 @@ body::before{
     <div class="suggestions" id="suggestions"></div>
   </div>
 
+  <div class="mode-toggle">
+    <button class="mode-btn active" data-mode="bumblebee">Bumblebee</button>
+    <button class="mode-btn" data-mode="literal">Literal</button>
+  </div>
+
   <div class="actions">
     <button id="generate-btn">Speak</button>
   </div>
@@ -536,6 +541,7 @@ body::before{
 </div>
 
 <script>
+let currentMode = 'bumblebee';
 const input = document.getElementById('message-input');
 const suggestionsEl = document.getElementById('suggestions');
 const coverageEl = document.getElementById('coverage');
@@ -689,7 +695,7 @@ async function doGenerate() {
     const res = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, mode: currentMode }),
     });
 
     if (!res.ok) throw new Error('Generation failed');
@@ -732,6 +738,15 @@ async function doGenerate() {
 }
 
 generateBtn.addEventListener('click', doGenerate);
+
+// Mode toggle
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentMode = btn.dataset.mode;
+  });
+});
 
 </script>
 </body>

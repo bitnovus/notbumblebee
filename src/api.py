@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .assembler import assemble, save_output
 from .decomposer import decompose_and_match
+from .semantic import decompose_and_match_semantic
 
 app = FastAPI(title="notbumblebee")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -154,6 +155,7 @@ def coverage(q: str = ""):
 def generate(body: dict):
     """Generate assembled audio from a message."""
     message = body.get("message", "").strip()
+    mode = body.get("mode", "bumblebee")
     if not message:
         return JSONResponse({"error": "empty message"}, status_code=400)
 
@@ -164,7 +166,10 @@ def generate(body: dict):
     sys.stdout = io.StringIO()
 
     try:
-        clips = decompose_and_match(message)
+        if mode == "literal":
+            clips = decompose_and_match(message)
+        else:
+            clips = decompose_and_match_semantic(message)
     finally:
         sys.stdout = old_stdout
 

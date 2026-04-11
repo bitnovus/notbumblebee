@@ -12,6 +12,7 @@ from elevenlabs import ElevenLabs
 
 from .assembler import assemble, save_output
 from .decomposer import decompose_and_match
+from .semantic import decompose_and_match_semantic
 
 
 def _normalize(text: str) -> str:
@@ -41,17 +42,24 @@ def _transcribe_output(path: Path) -> str:
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python -m src \"Your message here\"")
+        print("Usage: python -m src [--literal] \"Your message here\"")
         sys.exit(1)
 
-    message = " ".join(sys.argv[1:])
-    print(f"\n  \033[1mnotbumblebee\033[0m")
+    literal_mode = "--literal" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--literal"]
+    message = " ".join(args)
+
+    mode_label = "literal" if literal_mode else "bumblebee"
+    print(f"\n  \033[1mnotbumblebee\033[0m  \033[2m({mode_label})\033[0m")
     print(f"  \033[2m\"{message}\"\033[0m\n")
 
     # Step 1: Decomposition + matching
-    print("  \033[36mSearching & matching...\033[0m")
     t0 = time.time()
-    clips = decompose_and_match(message)
+    if literal_mode:
+        print("  \033[36mSearching & matching...\033[0m")
+        clips = decompose_and_match(message)
+    else:
+        clips = decompose_and_match_semantic(message)
     elapsed = time.time() - t0
 
     clip_count = sum(1 for c in clips if c["source"] == "clip")
