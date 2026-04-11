@@ -48,7 +48,7 @@ def main():
     print(f"\n  \033[1mnotbumblebee\033[0m")
     print(f"  \033[2m\"{message}\"\033[0m\n")
 
-    # Step 1: Greedy bin-packing decomposition + matching
+    # Step 1: Decomposition + matching
     print("  \033[36mSearching & matching...\033[0m")
     t0 = time.time()
     clips = decompose_and_match(message)

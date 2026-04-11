@@ -12,8 +12,8 @@ SPAN_THRESHOLD = 0.6
 # Max words to attempt in a single search window
 MAX_WINDOW = 8
 
-# Minimum ordered word overlap to accept
-MIN_OVERLAP = 0.9
+# Minimum ordered word overlap to accept (1.0 = every word must match)
+MIN_OVERLAP = 1.0
 
 # Function words we don't count for overlap
 _FUNCTION_WORDS = {
@@ -28,21 +28,19 @@ def _content_words(text: str) -> list[str]:
 
 
 def _ordered_overlap(phrase: str, transcript: str) -> float:
-    """Fraction of phrase words (all, not just content) found in order in transcript."""
+    """Check if phrase words appear as a contiguous sequence in transcript.
+    Returns 1.0 if all words appear consecutively, 0.0 otherwise."""
     p_words = _normalize(phrase).split()
     t_words = _normalize(transcript).split()
     if not p_words:
         return 1.0
-    t_idx = 0
-    matched = 0
-    for pw in p_words:
-        while t_idx < len(t_words):
-            if t_words[t_idx] == pw:
-                matched += 1
-                t_idx += 1
-                break
-            t_idx += 1
-    return matched / len(p_words)
+
+    # Look for p_words as a contiguous subsequence in t_words
+    for start in range(len(t_words) - len(p_words) + 1):
+        if t_words[start:start + len(p_words)] == p_words:
+            return 1.0
+
+    return 0.0
 
 
 def _is_likely_singing(result) -> bool:
@@ -66,7 +64,7 @@ def _is_too_quiet(result) -> bool:
     from .assembler import load_clip, DATASET_DIR
     try:
         audio = load_clip(result.path, result.words)
-        return audio.dBFS < -40
+        return audio.dBFS < -30
     except Exception:
         return False
 

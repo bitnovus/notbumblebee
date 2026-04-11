@@ -240,6 +240,40 @@ body::before{
   opacity:1;
 }
 
+/* Mode toggle */
+.mode-toggle{
+  display:flex;
+  gap:2px;
+  margin-bottom:12px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:3px;
+  width:fit-content;
+}
+
+.mode-btn{
+  background:transparent;
+  border:none;
+  color:var(--text-dim);
+  font-family:var(--mono);
+  font-size:0.7rem;
+  letter-spacing:0.08em;
+  text-transform:uppercase;
+  padding:6px 16px;
+  border-radius:4px;
+  cursor:pointer;
+  transition:all 0.15s;
+}
+
+.mode-btn:hover{color:var(--text)}
+
+.mode-btn.active{
+  background:var(--amber);
+  color:var(--bg);
+  font-weight:700;
+}
+
 /* Generate button */
 .actions{
   display:flex;
@@ -476,7 +510,7 @@ body::before{
     <div class="timeline-segments" id="timeline-segments"></div>
     <div class="timeline-legend">
       <div class="legend-item"><div class="legend-dot clip"></div>movie clip</div>
-      <div class="legend-item"><div class="legend-dot backfill"></div>tts backfill</div>
+      <div class="legend-item"><div class="legend-dot backfill"></div>11labs backfill</div>
     </div>
   </div>
 
@@ -587,14 +621,26 @@ async function fetchCoverage(q) {
   try {
     const res = await fetch(`/api/coverage?q=${encodeURIComponent(q)}`);
     const data = await res.json();
-    coverageEl.innerHTML = (data.words || []).map(w =>
-      `<span class="cov-word ${w.has_clip ? 'clip' : 'tts'}">${w.word}</span>`
-    ).join('');
+    // Group words by phrase
+    const words = data.words || [];
+    let html = '';
+    let i = 0;
+    while (i < words.length) {
+      const phrase = words[i].phrase;
+      const cls = words[i].has_clip ? 'clip' : 'tts';
+      let phraseWords = [];
+      while (i < words.length && words[i].phrase === phrase) {
+        phraseWords.push(words[i].word);
+        i++;
+      }
+      html += `<span class="cov-word ${cls}">${phraseWords.join(' ')}</span>`;
+    }
+    coverageEl.innerHTML = html;
   } catch { /* ignore */ }
 }
 
 const debouncedSuggest = debounce(q => fetchSuggestions(q), 200);
-const debouncedCoverage = debounce(() => fetchCoverage(input.value), 400);
+const debouncedCoverage = debounce(() => fetchCoverage(input.value), 1200);
 
 input.addEventListener('input', () => {
   debouncedSuggest(input.value);
@@ -665,6 +711,7 @@ async function doGenerate() {
 }
 
 generateBtn.addEventListener('click', doGenerate);
+
 </script>
 </body>
 </html>

@@ -97,23 +97,55 @@ def suggest(q: str = "", limit: int = 8):
 
 @app.get("/api/coverage")
 def coverage(q: str = ""):
-    """Return per-word coverage info: which words have clips available."""
+    """Fast bin-packing preview using BM25 only (no CLAP) for responsiveness."""
     if not q.strip():
         return {"words": []}
 
+    from .decomposer import _normalize, _ordered_overlap, SPAN_THRESHOLD, MIN_OVERLAP
+    from .searcher import _get_namespace
+
     ns = _get_namespace()
     words = q.strip().split()
-    result = []
+    n = len(words)
+    _FW = {
+        "i", "a", "an", "the", "to", "is", "it", "in", "of", "and", "that", "this",
+        "my", "me", "we", "he", "she", "you", "its", "was", "be", "am", "are", "do",
+        "but", "or", "so", "if", "at", "on", "for", "with", "as", "by", "not", "no",
+    }
 
-    for i, word in enumerate(words):
-        # Check if this word appears in BM25 results
-        res = ns.query(
-            rank_by=("transcript", "BM25", word),
-            limit=1,
-            include_attributes=["transcript"],
-        )
-        has_clip = len(res.rows) > 0 and word.lower() in res.rows[0].model_dump().get("transcript", "").lower()
-        result.append({"word": word, "has_clip": has_clip})
+    result = []
+    pos = 0
+    while pos < n:
+        found = False
+        impact = _normalize(words[pos]) not in _FW
+        min_window = 1 if impact else 2
+
+        for end in range(min(pos + 8, n), pos + min_window - 1, -1):
+            phrase = " ".join(words[pos:end])
+            # BM25-only search (fast, no CLAP)
+            res = ns.query(
+                rank_by=("transcript", "BM25", phrase),
+                limit=5,
+                include_attributes=["transcript"],
+            )
+            # Check if any result contains the phrase contiguously
+            matched = False
+            for r in res.rows:
+                transcript = r.model_dump().get("transcript", "")
+                if _ordered_overlap(phrase, transcript) >= MIN_OVERLAP:
+                    matched = True
+                    break
+
+            if matched:
+                for w in words[pos:end]:
+                    result.append({"word": w, "has_clip": True, "phrase": phrase})
+                pos = end
+                found = True
+                break
+
+        if not found:
+            result.append({"word": words[pos], "has_clip": False, "phrase": words[pos]})
+            pos += 1
 
     return {"words": result}
 

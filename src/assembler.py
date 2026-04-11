@@ -73,6 +73,10 @@ def load_clip(rel_path: str, words: list[dict] | None = None) -> AudioSegment:
             if end_ms > start_ms:
                 audio = audio[start_ms:end_ms]
 
+    # Pad very short clips so they're perceptible
+    if len(audio) < 250:
+        audio = AudioSegment.silent(duration=80) + audio + AudioSegment.silent(duration=80)
+
     return audio
 
 
