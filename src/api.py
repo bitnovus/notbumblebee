@@ -165,7 +165,7 @@ def generate(body: dict):
 
     message = body.get("message", "").strip()
     mode = body.get("mode", "bumblebee")
-    if not message:
+    if not message and mode not in ("lucky",):
         return JSONResponse({"error": "empty message"}, status_code=400)
 
     def run():

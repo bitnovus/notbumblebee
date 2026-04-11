@@ -813,9 +813,10 @@ input.addEventListener('blur', () => {
 });
 
 // Generate
-async function doGenerate() {
+async function doGenerate(modeOverride) {
+  const mode = modeOverride || currentMode;
   const message = input.value.trim();
-  if (!message) return;
+  if (!message && mode !== 'lucky') return;
 
   generateBtn.disabled = true;
   generateBtn.classList.add('loading');
@@ -837,7 +838,7 @@ async function doGenerate() {
     const res = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, mode: currentMode }),
+      body: JSON.stringify({ message, mode }),
     });
 
     const reader = res.body.getReader();
@@ -940,12 +941,7 @@ generateBtn.addEventListener('click', doGenerate);
 
 const luckyBtn = document.getElementById('lucky-btn');
 luckyBtn.addEventListener('click', () => {
-  // Override mode to lucky for this request
-  const origMode = currentMode;
-  currentMode = 'lucky';
-  input.value = '';
-  doGenerate();
-  currentMode = origMode;
+  doGenerate('lucky');
 });
 
 // Mode toggle
