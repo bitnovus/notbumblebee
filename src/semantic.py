@@ -1,13 +1,24 @@
-"""Semantic mode: search first, then have GPT pick the best clips from real candidates."""
+"""Semantic mode: search first, then Claude picks the best clips from real candidates."""
 
 import json
 import os
 import re
 import time
 
-from openai import OpenAI
+import anthropic
 
 from .assembler import load_clip
+
+
+def _llm(client, system: str, user: str) -> str:
+    """Call Claude Opus 4.6 and return the text response."""
+    resp = client.messages.create(
+        model="claude-opus-4-6",
+        max_tokens=1024,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+    )
+    return resp.content[0].text.strip()
 from .searcher import (
     _get_namespace,
     _get_text_embedding,
@@ -56,24 +67,18 @@ def _split_at_pauses(words: list[dict], pause_ms: int = 250) -> list[list[dict]]
 
 
 def _concept_decompose(message: str, client) -> list[str]:
-    """Use GPT to split a message into 1-3 searchable concepts."""
-    resp = client.chat.completions.create(
-        model="gpt-5.4",
-        reasoning_effort="high",
-        messages=[
-            {"role": "system", "content": """Split this message into 1-3 key concepts for searching a movie clip database. Each concept should be a short phrase (2-5 words) representing a distinct idea in the message.
+    """Use Claude to split a message into 1-3 searchable concepts."""
+    text = _llm(client,
+        system="""Split this message into 1-3 key concepts for searching a movie clip database. Each concept should be a short phrase (2-5 words) representing a distinct idea in the message.
 
 Examples:
 "Take us to your leaders" → ["take us there", "leader president boss"]
 "I love you but I have to go" → ["I love you", "I have to leave"]
 "Stop lying to me" → ["stop lying to me"]
 
-Output ONLY a JSON array of strings."""},
-            {"role": "user", "content": message},
-        ],
-        temperature=0.3,
+Output ONLY a JSON array of strings.""",
+        user=message,
     )
-    text = resp.choices[0].message.content.strip()
     if text.startswith("```"):
         text = text.split("```")[1]
         if text.startswith("json"):
@@ -188,24 +193,17 @@ def _fuse_from_candidates(message: str, candidates: list[dict], client) -> list[
         for i, c in enumerate(candidates[:60])
     )
 
-    resp = client.chat.completions.create(
-        model="gpt-5.4",
-        reasoning_effort="high",
-        messages=[
-            {"role": "system", "content": """You are assembling a message by fusing multiple movie clip segments together, like a ransom note from movie dialogue.
+    pick_text = _llm(client,
+        system="""You are assembling a message by fusing multiple movie clip segments together, like a ransom note from movie dialogue.
 
 Pick 2-5 clips that, when played in sequence, reconstruct the intended message as closely as possible. The clips should cover different PARTS of the message -- each clip handles a few words.
 
 The listener should be able to understand the full message from the sequence of clips.
 If this is impossible with the available clips, output [].
 
-Output ONLY a JSON array of clip numbers in the order they should play."""},
-            {"role": "user", "content": f'Message to reconstruct: "{message}"\n\nAvailable clip segments:\n{candidate_list}'},
-        ],
-        temperature=0.3,
+Output ONLY a JSON array of clip numbers in the order they should play.""",
+        user=f'Message to reconstruct: "{message}"\n\nAvailable clip segments:\n{candidate_list}',
     )
-
-    pick_text = resp.choices[0].message.content.strip()
     if pick_text.startswith("```"):
         pick_text = pick_text.split("```")[1]
         if pick_text.startswith("json"):
@@ -243,7 +241,7 @@ Output ONLY a JSON array of clip numbers in the order they should play."""},
 def decompose_and_match_semantic(message: str) -> list[dict]:
     """Search first, then GPT picks the best clips from real candidates."""
 
-    client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    client = anthropic.Anthropic(api_key=os.environ.get("CLAUDE_API_KEY"))
 
     # Step 1: Concept decomposition + hybrid search per concept
     print("  \033[36mDecomposing & scanning...\033[0m")
@@ -268,11 +266,8 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
         for i, c in enumerate(candidates[:80])
     )
 
-    resp = client.chat.completions.create(
-        model="gpt-5.4",
-        reasoning_effort="high",
-        messages=[
-            {"role": "system", "content": """You are selecting movie clips for a Bumblebee-style voice that speaks through radio/movie clips.
+    pick_text = _llm(client,
+        system="""You are selecting movie clips for a Bumblebee-style voice that speaks through radio/movie clips.
 
 Given a message and a list of available movie clip transcripts, pick 1-3 clips that BEST convey the intended meaning/emotion. The clips will be played in sequence.
 
@@ -284,13 +279,9 @@ Rules:
 - AVOID clips that negate or deny the message (e.g. "it's not like we're aliens" is the OPPOSITE of "we are aliens")
 - You MUST pick at least 1 clip. Always find the best available option.
 - Avoid clips with vulgar/offensive content unless the original message is also vulgar.
-Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
-            {"role": "user", "content": f'Message: "{message}"\n\nAvailable clips:\n{candidate_list}'},
-        ],
-        temperature=0.3,
+Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]""",
+        user=f'Message: "{message}"\n\nAvailable clips:\n{candidate_list}',
     )
-
-    pick_text = resp.choices[0].message.content.strip()
     if pick_text.startswith("```"):
         pick_text = pick_text.split("```")[1]
         if pick_text.startswith("json"):
@@ -344,16 +335,10 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
         combined_transcript = " / ".join(c["transcript"] for c in clips)
         print(f"  \033[2mSelected: \"{combined_transcript}\"\033[0m")
 
-        qa_resp = client.chat.completions.create(
-            model="gpt-5.4",
-        reasoning_effort="high",
-            messages=[
-                {"role": "system", "content": "You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea. Answer NO if: (1) the clips are completely nonsensical/unrelated, (2) the clips convey the OPPOSITE meaning (watch for negations like 'not', 'never', 'don't' that flip the meaning), or (3) the clips DENY or DISMISS the very thing the message is asserting. Output ONLY 'YES' or 'NO'."},
-                {"role": "user", "content": f'Intended: "{message}"\nSelected clips: "{combined_transcript}"'},
-            ],
-            temperature=0,
-        )
-        verdict = qa_resp.choices[0].message.content.strip().upper()
+        verdict = _llm(client,
+            system="You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea. Answer NO if: (1) the clips are completely nonsensical/unrelated, (2) the clips convey the OPPOSITE meaning (watch for negations like 'not', 'never', 'don't' that flip the meaning), or (3) the clips DENY or DISMISS the very thing the message is asserting. Output ONLY 'YES' or 'NO'.",
+            user=f'Intended: "{message}"\nSelected clips: "{combined_transcript}"',
+        ).upper()
         print(f"  ({time.time()-t0:.1f}s)")
 
         if "YES" in verdict:
@@ -370,24 +355,17 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
                     f'{i+1}. "{c["transcript"]}"'
                     for i, c in enumerate(remaining[:30])
                 )
-                resp2 = client.chat.completions.create(
-                    model="gpt-5.4",
-        reasoning_effort="high",
-                    messages=[
-                        {"role": "system", "content": f"""You are selecting movie clips for a Bumblebee-style voice.
+                pick_text2 = _llm(client,
+                    system=f"""You are selecting movie clips for a Bumblebee-style voice.
 
-Previous selection was rejected because the audio sounded like: "{heard}"
-which did NOT convey the intended message: "{message}"
+Previous selection was rejected because it did NOT convey the intended message: "{message}"
 
 Pick different clips this time. Pick 1-2 that BEST convey the meaning.
 Be conservative -- only pick clips that a listener would actually understand as related to the message.
 If NOTHING fits well at all, output an empty array [] and we'll fuse clips word-by-word instead.
-Output ONLY a JSON array of clip numbers, or [] if nothing works."""},
-                        {"role": "user", "content": f'Available clips:\n{candidate_list2}'},
-                    ],
-                    temperature=0.5,
+Output ONLY a JSON array of clip numbers, or [] if nothing works.""",
+                    user=f'Available clips:\n{candidate_list2}',
                 )
-                pick_text2 = resp2.choices[0].message.content.strip()
                 if pick_text2.startswith("```"):
                     pick_text2 = pick_text2.split("```")[1]
                     if pick_text2.startswith("json"):
