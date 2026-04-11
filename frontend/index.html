@@ -400,6 +400,37 @@ body::before{
   color:var(--text-dim);
 }
 
+/* Pipeline log */
+.pipeline-log{
+  display:none;
+  margin-bottom:24px;
+}
+
+.pipeline-log.visible{display:block;animation:fade-in 0.3s ease-out}
+
+.pipeline-log-label{
+  font-size:0.65rem;
+  color:var(--text-dim);
+  letter-spacing:0.12em;
+  text-transform:uppercase;
+  margin-bottom:8px;
+}
+
+.pipeline-log pre{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:12px 14px;
+  font-family:var(--mono);
+  font-size:0.65rem;
+  color:var(--text-dim);
+  line-height:1.6;
+  max-height:300px;
+  overflow-y:auto;
+  white-space:pre-wrap;
+  word-break:break-word;
+}
+
 /* Candidates */
 .candidates{
   display:none;
@@ -586,6 +617,8 @@ body::before{
     </div>
   </div>
 
+  <div class="pipeline-log" id="pipeline-log"></div>
+
   <div class="candidates" id="candidates"></div>
 
   <div class="timeline" id="timeline">
@@ -594,13 +627,13 @@ body::before{
     <div class="timeline-legend">
       <div class="legend-item"><div class="legend-dot exact"></div>exact BM25</div>
       <div class="legend-item"><div class="legend-dot fuzzy"></div>fuzzy BM25</div>
-      <div class="legend-item"><div class="legend-dot semantic"></div>CLAP semantic</div>
+      <div class="legend-item"><div class="legend-dot semantic"></div>semantic</div>
       <div class="legend-item"><div class="legend-dot backfill"></div>11labs backfill</div>
     </div>
   </div>
 
   <div class="footer">
-    turbopuffer + elevenlabs + clap + apfel
+    turbopuffer + elevenlabs + claude + openai embeddings
   </div>
 </div>
 
@@ -617,6 +650,7 @@ const timelineEl = document.getElementById('timeline');
 const segmentsEl = document.getElementById('timeline-segments');
 const transcriptionEl = document.getElementById('transcription');
 const candidatesEl = document.getElementById('candidates');
+const logEl = document.getElementById('pipeline-log');
 const metaClips = document.getElementById('meta-clips');
 const metaDuration = document.getElementById('meta-duration');
 
@@ -763,6 +797,12 @@ async function doGenerate() {
   playerEl.classList.remove('visible');
   timelineEl.classList.remove('visible');
   candidatesEl.classList.remove('visible');
+  logEl.classList.remove('visible');
+
+  // Show log area immediately
+  logEl.innerHTML = `<div class="pipeline-log-label">Pipeline log</div><pre id="log-pre"></pre>`;
+  logEl.classList.add('visible');
+  const logPre = document.getElementById('log-pre');
 
   try {
     const res = await fetch('/api/generate', {
@@ -771,12 +811,51 @@ async function doGenerate() {
       body: JSON.stringify({ message, mode: currentMode }),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Generation failed');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let data = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const payload = JSON.parse(line.slice(6));
+
+        if (payload.type === 'log') {
+          // Check for early candidates payload
+          if (payload.text.startsWith('__CANDIDATES__')) {
+            try {
+              const cands = JSON.parse(payload.text.slice(14));
+              candidatesEl.innerHTML = `
+                <div class="candidates-label">${cands.length} candidates scanned</div>
+                <div class="candidates-list">
+                  ${cands.map((c, i) =>
+                    `<div class="candidate-item">${i+1}. "${c.transcript}"</div>`
+                  ).join('')}
+                </div>`;
+              candidatesEl.classList.add('visible');
+            } catch {}
+            continue;
+          }
+          logPre.textContent += payload.text + '\n';
+          logPre.scrollTop = logPre.scrollHeight;
+          statusEl.textContent = payload.text;
+        } else if (payload.type === 'error') {
+          throw new Error(payload.text);
+        } else if (payload.type === 'result') {
+          data = payload;
+        }
+      }
     }
 
-    const data = await res.json();
+    if (!data) throw new Error('No result received');
 
     // Audio + transcription
     audioEl.src = data.audio_url;
@@ -784,8 +863,6 @@ async function doGenerate() {
     metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
     metaDuration.textContent = `${(data.duration_ms / 1000).toFixed(1)}s`;
     playerEl.classList.add('visible');
-
-    // Auto-play
     audioEl.play().catch(() => {});
 
     // Timeline
@@ -796,26 +873,16 @@ async function doGenerate() {
     }).join('');
     timelineEl.classList.add('visible');
 
-    // Candidates
-    if (data.candidates && data.candidates.length) {
+    // Highlight picked candidates in the already-displayed list
+    if (data.timeline) {
       const pickedTranscripts = new Set(data.timeline.map(t => t.transcript));
-      candidatesEl.innerHTML = `
-        <div class="candidates-label">${data.candidates.length} candidates scanned</div>
-        <div class="candidates-list">
-          ${data.candidates.map((c, i) =>
-            `<div class="candidate-item${pickedTranscripts.has(c.transcript) ? ' picked' : ''}">${i+1}. "${c.transcript}"</div>`
-          ).join('')}
-        </div>`;
-      candidatesEl.classList.add('visible');
+      candidatesEl.querySelectorAll('.candidate-item').forEach(el => {
+        const text = el.textContent.replace(/^\d+\.\s*/, '').replace(/^"|"$/g, '');
+        if (pickedTranscripts.has(text)) el.classList.add('picked');
+      });
     }
 
-    const tiers = data.timeline.reduce((acc, t) => { acc[t.source] = (acc[t.source] || 0) + 1; return acc; }, {});
-    const parts = [];
-    if (tiers.exact) parts.push(`${tiers.exact} exact`);
-    if (tiers.fuzzy) parts.push(`${tiers.fuzzy} fuzzy`);
-    if (tiers.semantic) parts.push(`${tiers.semantic} semantic`);
-    if (tiers.backfill) parts.push(`${tiers.backfill} backfill`);
-    statusEl.textContent = parts.join(' / ');
+    statusEl.textContent = `${data.clip_count}/${data.total_segments} from clips`;
     statusEl.className = 'status success';
   } catch (err) {
     statusEl.textContent = err.message || 'Something went wrong';

@@ -39,11 +39,11 @@ def _extract_json(text: str):
         except json.JSONDecodeError:
             pass
 
-    # Try to find a JSON array anywhere in the text
-    match = re.search(r'\[[\d,\s]*\]', text)
-    if match:
+    # Try to find the LAST JSON array in the text (Claude puts final answer last)
+    matches = list(re.finditer(r'\[[\d,\s]*\]', text))
+    if matches:
         try:
-            return json.loads(match.group())
+            return json.loads(matches[-1].group())
         except json.JSONDecodeError:
             pass
 
@@ -282,16 +282,19 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
         return []
 
     # Step 2: Show candidates to GPT, let it pick
-    # Stash candidates for API to return
+    # Stash candidates for API to return (and stream early via log)
     decompose_and_match_semantic._last_candidates = candidates
 
-    print("  \033[36mChoosing best clips...\033[0m")
+    # Emit candidates as a special log line for the frontend to parse
+    print(f"__CANDIDATES__{json.dumps([{'transcript': c['transcript'], 'word_count': c['word_count']} for c in candidates])}")
+
+    print(f"  \033[36mChoosing best clips from {len(candidates)} candidates...\033[0m")
     t0 = time.time()
 
     # Build candidate list for GPT (numbered for easy reference)
     candidate_list = "\n".join(
         f'{i+1}. "{c["transcript"]}"'
-        for i, c in enumerate(candidates[:80])
+        for i, c in enumerate(candidates)
     )
 
     pick_text = _llm(client,

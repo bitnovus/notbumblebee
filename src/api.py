@@ -153,67 +153,102 @@ def coverage(q: str = ""):
 
 @app.post("/api/generate")
 def generate(body: dict):
-    """Generate assembled audio from a message."""
+    """Generate assembled audio from a message, streaming log lines via SSE."""
+    from starlette.responses import StreamingResponse
+    import io
+    import sys
+    import threading
+    import queue
+    import traceback
+    import re as _re
+
     message = body.get("message", "").strip()
     mode = body.get("mode", "bumblebee")
     if not message:
         return JSONResponse({"error": "empty message"}, status_code=400)
 
-    import io
-    import sys
-    import traceback
+    def run():
+        log_q = queue.Queue()
 
-    old_stdout = sys.stdout
-    sys.stdout = io.StringIO()
+        class QueueWriter:
+            def write(self, s):
+                if s.strip():
+                    clean = _re.sub(r'\033\[[0-9;]*m', '', s).strip()
+                    if clean:
+                        log_q.put(("log", clean))
+            def flush(self):
+                pass
 
-    try:
-        if mode == "literal":
-            clips = decompose_and_match(message)
-        else:
-            clips = decompose_and_match_semantic(message)
-    except Exception as e:
-        sys.stdout = old_stdout
-        traceback.print_exc()
-        return JSONResponse({"error": f"Search failed: {str(e)}"}, status_code=500)
-    finally:
-        sys.stdout = old_stdout
+        old_stdout = sys.stdout
+        sys.stdout = QueueWriter()
 
-    if not clips:
-        return JSONResponse({"error": "No matching clips found for this message. Try something more conversational!"}, status_code=404)
+        def worker():
+            try:
+                if mode == "literal":
+                    clips = decompose_and_match(message)
+                else:
+                    clips = decompose_and_match_semantic(message)
+                log_q.put(("clips", clips))
+            except Exception as e:
+                log_q.put(("error", str(e)))
+            finally:
+                sys.stdout = old_stdout
+                log_q.put(("done", None))
 
-    try:
-        audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
-    except Exception as e:
-        return JSONResponse({"error": f"Assembly failed: {str(e)}"}, status_code=500)
+        t = threading.Thread(target=worker)
+        t.start()
 
-    name = hashlib.md5(message.encode()).hexdigest()[:8]
-    mp3_path, timeline_path = save_output(audio, timeline, name=name)
+        # Stream log lines as SSE
+        while True:
+            try:
+                msg_type, msg_data = log_q.get(timeout=60)
+            except queue.Empty:
+                break
 
-    clip_count = sum(1 for c in clips if c["source"] not in ("backfill",))
+            if msg_type == "log":
+                yield f"data: {json.dumps({'type': 'log', 'text': msg_data})}\n\n"
+            elif msg_type == "error":
+                yield f"data: {json.dumps({'type': 'error', 'text': msg_data})}\n\n"
+                break
+            elif msg_type == "clips":
+                clips = msg_data
+                if not clips:
+                    yield f"data: {json.dumps({'type': 'error', 'text': 'No matching clips found. Try something more conversational!'})}\n\n"
+                    continue
 
-    # Transcribe the output with ElevenLabs Scribe v2
-    heard = ""
-    try:
-        from elevenlabs import ElevenLabs
-        el_client = ElevenLabs()
-        with open(mp3_path, "rb") as f:
-            scribe_resp = el_client.speech_to_text.convert(
-                file=f, model_id="scribe_v2",
-                timestamps_granularity="word", tag_audio_events=False,
-            )
-        heard = scribe_resp.text.strip() if scribe_resp.text else ""
-    except Exception:
-        pass  # transcription is nice-to-have, don't fail on it
+                try:
+                    audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
+                except Exception as e:
+                    yield f"data: {json.dumps({'type': 'error', 'text': f'Assembly failed: {e}'})}\n\n"
+                    continue
 
-    return {
-        "audio_url": f"/output/{mp3_path.name}",
-        "duration_ms": len(audio),
-        "clip_count": clip_count,
-        "total_segments": len(clips),
-        "timeline": json.loads(timeline_path.read_text()),
-        "transcription": heard,
-        "candidates": [{"transcript": c["transcript"], "word_count": c["word_count"]} for c in (getattr(decompose_and_match_semantic, '_last_candidates', None) or [])[:80]],
-    }
+                name = hashlib.md5(message.encode()).hexdigest()[:8]
+                mp3_path, timeline_path = save_output(audio, timeline, name=name)
+                clip_count = sum(1 for c in clips if c["source"] not in ("backfill",))
+
+                heard = ""
+                try:
+                    from elevenlabs import ElevenLabs
+                    el_client = ElevenLabs()
+                    with open(mp3_path, "rb") as f:
+                        scribe_resp = el_client.speech_to_text.convert(
+                            file=f, model_id="scribe_v2",
+                            timestamps_granularity="word", tag_audio_events=False,
+                        )
+                    heard = scribe_resp.text.strip() if scribe_resp.text else ""
+                except Exception:
+                    pass
+
+                candidates = getattr(decompose_and_match_semantic, '_last_candidates', None) or []
+
+                yield f"data: {json.dumps({'type': 'result', 'audio_url': f'/output/{mp3_path.name}', 'duration_ms': len(audio), 'clip_count': clip_count, 'total_segments': len(clips), 'timeline': json.loads(timeline_path.read_text()), 'transcription': heard, 'candidates': [{'transcript': c['transcript'], 'word_count': c['word_count']} for c in candidates]})}\n\n"
+
+            elif msg_type == "done":
+                break
+
+        t.join()
+
+    return StreamingResponse(run(), media_type="text/event-stream")
 
 
 # Serve output audio files

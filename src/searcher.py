@@ -151,7 +151,7 @@ def _rows_to_results(rows, phrase, tier, prefer_final=False):
 
 
 def search_tiered(phrase: str, limit: int = 5, prefer_final: bool = False) -> list[SearchResult]:
-    """Tiered search: exact BM25 → fuzzy BM25 → CLAP semantic.
+    """Tiered search: exact BM25 → fuzzy BM25 → text embedding semantic.
 
     Each tier uses different turbopuffer capabilities:
     - Tier 1 (exact): BM25 full-text search, contiguous word match
