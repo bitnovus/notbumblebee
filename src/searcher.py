@@ -34,7 +34,7 @@ def _get_openai_client():
 def _get_text_embedding(text: str) -> list[float]:
     """Get OpenAI text embedding for semantic similarity search."""
     client = _get_openai_client()
-    resp = client.embeddings.create(model="text-embedding-3-small", input=[text])
+    resp = client.embeddings.create(model="text-embedding-3-large", input=[text])
     return resp.data[0].embedding
 
 

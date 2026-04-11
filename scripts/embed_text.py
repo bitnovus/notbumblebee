@@ -35,7 +35,7 @@ def main():
     for i in range(0, len(texts), BATCH_SIZE):
         batch = texts[i:i + BATCH_SIZE]
         resp = client.embeddings.create(
-            model="text-embedding-3-small",
+            model="text-embedding-3-large",
             input=batch,
         )
         batch_embs = [e.embedding for e in resp.data]

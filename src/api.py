@@ -159,9 +159,10 @@ def generate(body: dict):
     if not message:
         return JSONResponse({"error": "empty message"}, status_code=400)
 
-    # Suppress CLAP model loading output
     import io
     import sys
+    import traceback
+
     old_stdout = sys.stdout
     sys.stdout = io.StringIO()
 
@@ -170,10 +171,20 @@ def generate(body: dict):
             clips = decompose_and_match(message)
         else:
             clips = decompose_and_match_semantic(message)
+    except Exception as e:
+        sys.stdout = old_stdout
+        traceback.print_exc()
+        return JSONResponse({"error": f"Search failed: {str(e)}"}, status_code=500)
     finally:
         sys.stdout = old_stdout
 
-    audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
+    if not clips:
+        return JSONResponse({"error": "No matching clips found for this message. Try something more conversational!"}, status_code=404)
+
+    try:
+        audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
+    except Exception as e:
+        return JSONResponse({"error": f"Assembly failed: {str(e)}"}, status_code=500)
 
     name = hashlib.md5(message.encode()).hexdigest()[:8]
     mp3_path, timeline_path = save_output(audio, timeline, name=name)
@@ -181,14 +192,18 @@ def generate(body: dict):
     clip_count = sum(1 for c in clips if c["source"] not in ("backfill",))
 
     # Transcribe the output with ElevenLabs Scribe v2
-    from elevenlabs import ElevenLabs
-    el_client = ElevenLabs()
-    with open(mp3_path, "rb") as f:
-        scribe_resp = el_client.speech_to_text.convert(
-            file=f, model_id="scribe_v2",
-            timestamps_granularity="word", tag_audio_events=False,
-        )
-    heard = scribe_resp.text.strip() if scribe_resp.text else ""
+    heard = ""
+    try:
+        from elevenlabs import ElevenLabs
+        el_client = ElevenLabs()
+        with open(mp3_path, "rb") as f:
+            scribe_resp = el_client.speech_to_text.convert(
+                file=f, model_id="scribe_v2",
+                timestamps_granularity="word", tag_audio_events=False,
+            )
+        heard = scribe_resp.text.strip() if scribe_resp.text else ""
+    except Exception:
+        pass  # transcription is nice-to-have, don't fail on it
 
     return {
         "audio_url": f"/output/{mp3_path.name}",

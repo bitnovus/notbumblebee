@@ -44,6 +44,42 @@ def _expand_query(message: str) -> list[str]:
     return variants
 
 
+def _split_at_pauses(words: list[dict], pause_ms: int = 250) -> list[list[dict]]:
+    """Split a word list into segments at natural pauses (gaps > pause_ms).
+
+    Returns list of segments, each a list of word dicts.
+    Also returns the full word list as the first segment (so GPT can pick the whole clip).
+    """
+    if not words:
+        return []
+
+    segments = []
+    # Always include the full clip as an option
+    if len(words) >= 2:
+        segments.append(words)
+
+    # Find pause points and split
+    current_seg = [words[0]]
+    for i in range(1, len(words)):
+        prev_end = words[i-1].get("end", 0)
+        prev_text = words[i-1].get("text", "")
+        curr_start = words[i].get("start", 0)
+        gap_ms = (curr_start - prev_end) * 1000
+
+        # Split on time gap OR sentence-ending punctuation
+        is_sentence_end = prev_text.rstrip().endswith((".", "!", "?", '."', '!"', '?"'))
+        if (gap_ms > pause_ms or is_sentence_end) and len(current_seg) >= 2:
+            segments.append(current_seg)
+            current_seg = [words[i]]
+        else:
+            current_seg.append(words[i])
+
+    if len(current_seg) >= 2:
+        segments.append(current_seg)
+
+    return segments
+
+
 def _search_candidates(message: str, limit: int = 30) -> list[dict]:
     """Cast a wide net: BM25 + text embedding search, return deduplicated candidates."""
     ns = _get_namespace()
@@ -83,23 +119,32 @@ def _search_candidates(message: str, limit: int = 30) -> list[dict]:
         if not transcript:
             continue
 
-        # Quick volume check
         words_json = d.get("words_json", "[]")
         all_words = json.loads(words_json)
-        try:
-            audio = load_clip(clip_id, all_words)
-            if audio.dBFS < -35:
-                continue
-        except Exception:
-            continue
 
-        candidates.append({
-            "id": clip_id,
-            "transcript": transcript,
-            "words": all_words,
-            "duration_ms": d.get("duration_ms", 0),
-            "word_count": d.get("word_count", 0),
-        })
+        # Split clip into segments at natural pauses (>100ms gap) or sentence boundaries
+        segments = _split_at_pauses(all_words, pause_ms=100)
+        for seg_words in segments:
+            seg_text = " ".join(w["text"] for w in seg_words).strip()
+            if not seg_text or len(seg_words) < 2:
+                continue
+            # Volume check on this segment
+            try:
+                seg_audio = load_clip(clip_id, seg_words)
+                if seg_audio.dBFS < -35:
+                    continue
+            except Exception:
+                continue
+            seg_key = seg_text.lower().strip()
+            if seg_key not in seen:
+                seen.add(seg_key)
+                candidates.append({
+                    "id": clip_id,
+                    "transcript": seg_text,
+                    "words": seg_words,
+                    "duration_ms": d.get("duration_ms", 0),
+                    "word_count": len(seg_words),
+                })
 
     return candidates
 
@@ -126,7 +171,7 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
     # Build candidate list for GPT (numbered for easy reference)
     candidate_list = "\n".join(
         f'{i+1}. "{c["transcript"]}"'
-        for i, c in enumerate(candidates[:40])
+        for i, c in enumerate(candidates[:80])
     )
 
     resp = client.chat.completions.create(
@@ -143,7 +188,6 @@ Rules:
 - Be creative: indirect expressions count (e.g. "I dare you" conveys "I'm not afraid")
 - You MUST pick at least 1 clip. Always find the best available option.
 - Avoid clips with vulgar/offensive content unless the original message is also vulgar.
-
 Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
             {"role": "user", "content": f'Message: "{message}"\n\nAvailable clips:\n{candidate_list}'},
         ],
@@ -164,81 +208,29 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
 
     print(f"  \033[32m\u2713\033[0m GPT picked {len(picks)} clip(s) ({time.time()-t0:.1f}s)\n")
 
-    # Step 3: Build clips from GPT's picks, with precision trimming
+    # Step 3: Build clips from GPT's picks (full clips, no trimming)
     clips = []
-    picked_candidates = []
     for pick_num in picks:
         idx = pick_num - 1
         if idx < 0 or idx >= len(candidates):
             continue
-        picked_candidates.append(candidates[idx])
 
-    if picked_candidates:
-        # Ask GPT to trim each clip to just the meaningful words
-        trim_prompt_parts = []
-        for i, c in enumerate(picked_candidates):
-            words_numbered = " ".join(f"[{j+1}]{w['text']}" for j, w in enumerate(c["words"]))
-            trim_prompt_parts.append(f'Clip {i+1}: {words_numbered}')
-
-        trim_resp = client.chat.completions.create(
-            model="gpt-5.4",
-            messages=[
-                {"role": "system", "content": """You trim movie clips to their most impactful words.
-
-Given numbered words from each clip, pick the start and end word numbers to keep.
-Cut filler, preamble, and trailing words that weaken the message.
-Keep the core phrase that conveys the emotion.
-
-Output JSON array of [start, end] pairs (1-indexed, inclusive), one per clip.
-Example: [[3, 8]] means keep words 3 through 8 of clip 1.
-Example: [[1, 5], [2, 7]] for two clips."""},
-                {"role": "user", "content": f'Message: "{message}"\n\n' + "\n".join(trim_prompt_parts)},
-            ],
-            temperature=0,
-        )
-        trim_text = trim_resp.choices[0].message.content.strip()
-        if trim_text.startswith("```"):
-            trim_text = trim_text.split("```")[1]
-            if trim_text.startswith("json"):
-                trim_text = trim_text[4:]
-            trim_text = trim_text.strip()
-
-        try:
-            trim_ranges = json.loads(trim_text)
-        except json.JSONDecodeError:
-            trim_ranges = [[1, len(c["words"])] for c in picked_candidates]
-
-        for i, c in enumerate(picked_candidates):
-            # Apply trim
-            if i < len(trim_ranges):
-                start_idx = max(0, trim_ranges[i][0] - 1)  # 1-indexed to 0-indexed
-                end_idx = min(len(c["words"]), trim_ranges[i][1])
-                trimmed_words = c["words"][start_idx:end_idx]
-            else:
-                trimmed_words = c["words"]
-
-            trimmed_text = " ".join(w["text"] for w in trimmed_words)
-            audio = load_clip(c["id"], trimmed_words)
-
-            if trimmed_text != c["transcript"]:
-                print(f"  \033[32m\u2713\033[0m \"{c['transcript']}\"")
-                print(f"    \033[36m\u2702\033[0m trimmed to: \"{trimmed_text}\"")
-            else:
-                print(f"  \033[32m\u2713\033[0m \"{trimmed_text}\"")
-
-            clips.append({
-                "phrase": message,
-                "audio": audio,
-                "source": "exact",
-                "clip_path": c["id"],
-                "transcript": trimmed_text,
-                "score": 1.0,
-            })
+        c = candidates[idx]
+        audio = load_clip(c["id"], c["words"])  # trimmed to segment pause boundary
+        print(f"  \033[32m\u2713\033[0m \"{c['transcript']}\"")
+        clips.append({
+            "phrase": message,
+            "audio": audio,
+            "source": "exact",
+            "clip_path": c["id"],
+            "transcript": c["transcript"],
+            "score": 1.0,
+        })
 
     # Step 4: If GPT picked nothing, just use the first candidate
     if not clips and candidates:
         c = candidates[0]
-        audio = load_clip(c["id"], c["words"])
+        audio = load_clip(c["id"], c["words"])  # trimmed to segment pause boundary
         print(f"  \033[33m\u25cb\033[0m fallback: \"{c['transcript']}\"")
         clips.append({
             "phrase": message,
@@ -331,7 +323,7 @@ If nothing fits well, pick the single least-bad option. Output ONLY a JSON array
                     if idx < 0 or idx >= len(remaining):
                         continue
                     c = remaining[idx]
-                    audio = load_clip(c["id"], c["words"])
+                    audio = load_clip(c["id"], c["words"])  # trimmed to segment pause boundary
                     print(f"  \033[32m\u2713\033[0m retry: \"{c['transcript']}\"")
                     clips.append({
                         "phrase": message,

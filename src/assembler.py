@@ -54,8 +54,8 @@ def load_clip(rel_path: str, words: list[dict] | None = None) -> AudioSegment:
         if start_sec is not None and end_sec is not None:
             start_ms = max(0, int(start_sec * 1000) - 50)  # 50ms lead-in
 
-            # Smart tail padding: use up to 100ms, but don't bleed into next word
-            tail_pad = 100
+            # Smart tail padding: generous default, constrained if next word is very close
+            tail_pad = 150
             all_words = _get_all_words(rel_path)
             if all_words:
                 last_matched = words[-1]
@@ -64,7 +64,7 @@ def load_clip(rel_path: str, words: list[dict] | None = None) -> AudioSegment:
                     if found:
                         next_start = w.get("start", 0) * 1000
                         gap = next_start - (end_sec * 1000)
-                        tail_pad = min(tail_pad, max(10, int(gap * 0.5)))
+                        tail_pad = min(tail_pad, max(50, int(gap * 0.7)))
                         break
                     if w.get("end") == last_matched.get("end") and w.get("text") == last_matched.get("text"):
                         found = True
@@ -147,7 +147,7 @@ def assemble(
         position_ms = len(final)
 
     # Pad the end so MP3 encoding doesn't chop the last clip
-    final += AudioSegment.silent(duration=500)
+    final += AudioSegment.silent(duration=800)
 
     return final, timeline
 

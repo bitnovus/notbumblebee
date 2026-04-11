@@ -729,7 +729,10 @@ async function doGenerate() {
       body: JSON.stringify({ message, mode: currentMode }),
     });
 
-    if (!res.ok) throw new Error('Generation failed');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Generation failed');
+    }
 
     const data = await res.json();
 
@@ -760,7 +763,7 @@ async function doGenerate() {
     statusEl.textContent = parts.join(' / ');
     statusEl.className = 'status success';
   } catch (err) {
-    statusEl.textContent = 'Failed to generate. Try again.';
+    statusEl.textContent = err.message || 'Something went wrong';
     statusEl.className = 'status error';
   } finally {
     generateBtn.disabled = false;
