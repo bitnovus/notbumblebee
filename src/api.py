@@ -217,7 +217,7 @@ def generate(body: dict):
                     continue
 
                 try:
-                    audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
+                    audio, timeline = assemble(clips, transitions=True, crossfade_ms=0)
                 except Exception as e:
                     yield f"data: {json.dumps({'type': 'error', 'text': f'Assembly failed: {e}'})}\n\n"
                     continue

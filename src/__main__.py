@@ -68,7 +68,7 @@ def main():
     # Step 2: Assemble
     print(f"\n  \033[36mAssembling...\033[0m")
     t0 = time.time()
-    audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
+    audio, timeline = assemble(clips, transitions=True, crossfade_ms=0)
     print(f"  \033[32m\u2713\033[0m {len(audio)}ms assembled ({time.time()-t0:.1f}s)")
 
     # Step 3: Save

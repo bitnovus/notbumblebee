@@ -36,7 +36,7 @@ def load_sfx_library() -> dict[str, list[AudioSegment]]:
 
 def random_transition(library: dict[str, list[AudioSegment]]) -> AudioSegment | None:
     """Pick a random radio/TV channel change transition SFX."""
-    candidates = library.get("dial", []) + library.get("channel", [])
+    candidates = library.get("static", []) + library.get("dial", []) + library.get("channel", [])
     if not candidates:
         return None
     return random.choice(candidates)

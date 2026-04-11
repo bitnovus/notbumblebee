@@ -120,11 +120,11 @@ def assemble(
         if i > 0 and transitions:
             transition = random_transition(sfx_lib)
             if transition:
-                transition = normalize_volume(transition, target_dbfs=-28.0)
-                if len(final) > fade and len(transition) > fade:
-                    final = final.append(transition, crossfade=fade)
-                else:
-                    final += transition
+                # Keep transitions short and subtle
+                transition = transition[:200]  # max 200ms
+                transition = normalize_volume(transition, target_dbfs=-32.0)  # quiet
+                transition = transition.fade_in(20).fade_out(50)  # smooth edges
+                final += transition
                 position_ms = len(final)
 
         # Append clip
