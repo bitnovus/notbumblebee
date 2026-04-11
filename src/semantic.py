@@ -18,31 +18,6 @@ from .searcher import (
 )
 
 
-def _expand_query(message: str) -> list[str]:
-    """Generate search variants: original + normalized contractions + sub-phrases."""
-    variants = [message]
-
-    # Expand common contractions/slang
-    expanded = message
-    for slang, formal in [
-        ("outta", "out of"), ("gonna", "going to"), ("wanna", "want to"),
-        ("gotta", "got to"), ("kinda", "kind of"), ("sorta", "sort of"),
-        ("dunno", "don't know"), ("lemme", "let me"), ("gimme", "give me"),
-    ]:
-        if slang in expanded.lower():
-            expanded = re.sub(re.escape(slang), formal, expanded, flags=re.IGNORECASE)
-    if expanded != message:
-        variants.append(expanded)
-
-    # Sub-phrases split on conjunctions
-    for v in list(variants):
-        parts = [p.strip() for p in re.split(r'\band\b|\bbut\b|\bbecause\b|,', v) if p.strip()]
-        for p in parts:
-            if p not in variants and p != v:
-                variants.append(p)
-
-    return variants
-
 
 def _split_at_pauses(words: list[dict], pause_ms: int = 250) -> list[list[dict]]:
     """Split a word list into segments at natural pauses (gaps > pause_ms).
@@ -84,26 +59,34 @@ def _search_candidates(message: str, limit: int = 30) -> list[dict]:
     """Cast a wide net: BM25 + text embedding search, return deduplicated candidates."""
     ns = _get_namespace()
 
-    queries = _expand_query(message)
-
-    # BM25 search on all query variants
-    all_rows = []
-    for q in queries:
-        bm25_raw = ns.query(
-            rank_by=("transcript", "BM25", q),
-            limit=limit,
-            include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
-        )
-        all_rows.extend(bm25_raw.rows)
-
-    # Text embedding semantic search
+    # Hybrid search: BM25 + text embedding ANN via turbopuffer multi_query
     text_vec = _get_text_embedding(message)
-    semantic_raw = ns.query(
-        rank_by=("vector", "ANN", text_vec),
-        limit=limit,
-        include_attributes=["transcript", "words_json", "duration_ms", "word_count"],
-    )
-    all_rows.extend(semantic_raw.rows)
+    attrs = ["transcript", "words_json", "duration_ms", "word_count"]
+
+    response = ns.multi_query(queries=[
+        {"rank_by": ("transcript", "BM25", message), "limit": limit, "include_attributes": attrs},
+        {"rank_by": ("vector", "ANN", text_vec), "limit": limit, "include_attributes": attrs},
+    ])
+
+    bm25_rows = response.results[0].rows
+    ann_rows = response.results[1].rows
+
+    # Reciprocal rank fusion to combine both signals
+    scores = {}
+    row_map = {}
+    k = 60
+    for rank, r in enumerate(bm25_rows):
+        rid = r.model_dump().get("id", "")
+        scores[rid] = scores.get(rid, 0) + 1.0 / (k + rank + 1)
+        row_map[rid] = r
+    for rank, r in enumerate(ann_rows):
+        rid = r.model_dump().get("id", "")
+        scores[rid] = scores.get(rid, 0) + 1.0 / (k + rank + 1)
+        row_map[rid] = r
+
+    # Sort by fused score
+    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    all_rows = [row_map[rid] for rid, _ in ranked]
 
     # Deduplicate by ID, check volume
     seen = set()
@@ -149,6 +132,66 @@ def _search_candidates(message: str, limit: int = 30) -> list[dict]:
     return candidates
 
 
+def _fuse_from_candidates(message: str, candidates: list[dict], client) -> list[dict] | None:
+    """Last resort: ask GPT to pick 2-4 clip segments that together
+    reconstruct the message, like assembling a ransom note from magazine clippings."""
+
+    candidate_list = "\n".join(
+        f'{i+1}. "{c["transcript"]}"'
+        for i, c in enumerate(candidates[:60])
+    )
+
+    resp = client.chat.completions.create(
+        model="gpt-5.4",
+        messages=[
+            {"role": "system", "content": """You are assembling a message by fusing multiple movie clip segments together, like a ransom note from movie dialogue.
+
+Pick 2-5 clips that, when played in sequence, reconstruct the intended message as closely as possible. The clips should cover different PARTS of the message -- each clip handles a few words.
+
+The listener should be able to understand the full message from the sequence of clips.
+If this is impossible with the available clips, output [].
+
+Output ONLY a JSON array of clip numbers in the order they should play."""},
+            {"role": "user", "content": f'Message to reconstruct: "{message}"\n\nAvailable clip segments:\n{candidate_list}'},
+        ],
+        temperature=0.3,
+    )
+
+    pick_text = resp.choices[0].message.content.strip()
+    if pick_text.startswith("```"):
+        pick_text = pick_text.split("```")[1]
+        if pick_text.startswith("json"):
+            pick_text = pick_text[4:]
+        pick_text = pick_text.strip()
+
+    try:
+        picks = json.loads(pick_text)
+    except json.JSONDecodeError:
+        return None
+
+    if not picks:
+        return None
+
+    clips = []
+    for pick_num in picks:
+        idx = pick_num - 1
+        if idx < 0 or idx >= len(candidates):
+            continue
+        c = candidates[idx]
+        audio = load_clip(c["id"], c["words"])
+        print(f"  \033[36m\u2713\033[0m fuse: \"{c['transcript']}\"")
+        clips.append({
+            "phrase": message,
+            "audio": audio,
+            "source": "fuzzy",
+            "clip_path": c["id"],
+            "transcript": c["transcript"],
+            "score": 0.5,
+        })
+
+    return clips if clips else None
+
+
 def decompose_and_match_semantic(message: str) -> list[dict]:
     """Search first, then GPT picks the best clips from real candidates."""
 
@@ -165,6 +208,9 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
         return []
 
     # Step 2: Show candidates to GPT, let it pick
+    # Stash candidates for API to return
+    decompose_and_match_semantic._last_candidates = candidates
+
     print("  \033[36mChoosing best clips...\033[0m")
     t0 = time.time()
 
@@ -241,40 +287,23 @@ Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""},
             "score": 0.5,
         })
 
-    # Step 5: QA -- transcribe the assembled output, feed back to GPT for approval
+    # Step 5: QA -- verify the known transcripts convey the meaning (no re-transcription needed)
     if clips:
-        from .assembler import assemble
-        from elevenlabs import ElevenLabs
-        import tempfile
-        from pydub import AudioSegment
-
-        print(f"\n  \033[36mQA transcribe...\033[0m")
+        print(f"\n  \033[36mQA check...\033[0m")
         t0 = time.time()
-        test_audio, _ = assemble(clips, transitions=False, crossfade_ms=0)
-        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
-            test_audio.export(f.name, format="mp3")
-            tmp_path = f.name
+        combined_transcript = " / ".join(c["transcript"] for c in clips)
+        print(f"  \033[2mSelected: \"{combined_transcript}\"\033[0m")
 
-        el_client = ElevenLabs()
-        with open(tmp_path, "rb") as f:
-            resp = el_client.speech_to_text.convert(
-                file=f, model_id="scribe_v2",
-                timestamps_granularity="word", tag_audio_events=False,
-            )
-        os.unlink(tmp_path)
-        heard = resp.text.strip() if resp.text else ""
-        print(f"  \033[2mHeard: \"{heard}\"\033[0m ({time.time()-t0:.1f}s)")
-
-        # Ask GPT: does this convey the message?
         qa_resp = client.chat.completions.create(
             model="gpt-5.4",
             messages=[
-                {"role": "system", "content": "You verify if assembled movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clip expresses a similar emotion, feeling, or general idea -- it does NOT need to use the same words or even the same topic. Only answer NO if the clip is completely nonsensical or conveys the OPPOSITE meaning. Output ONLY 'YES' or 'NO'."},
-                {"role": "user", "content": f'Intended: "{message}"\nActual audio transcript: "{heard}"'},
+                {"role": "system", "content": "You verify if selected movie clips convey the intended message for a Bumblebee-style voice. Answer YES if the clips express a similar emotion, feeling, or general idea -- they do NOT need to use the same words or even the same topic. Only answer NO if the clips are completely nonsensical or convey the OPPOSITE meaning. Output ONLY 'YES' or 'NO'."},
+                {"role": "user", "content": f'Intended: "{message}"\nSelected clips: "{combined_transcript}"'},
             ],
             temperature=0,
         )
         verdict = qa_resp.choices[0].message.content.strip().upper()
+        print(f"  ({time.time()-t0:.1f}s)")
 
         if "YES" in verdict:
             print(f"  \033[32m\u2713\033[0m QA passed")
@@ -300,7 +329,8 @@ which did NOT convey the intended message: "{message}"
 
 Pick different clips this time. Pick 1-2 that BEST convey the meaning.
 Be conservative -- only pick clips that a listener would actually understand as related to the message.
-If nothing fits well, pick the single least-bad option. Output ONLY a JSON array of clip numbers."""},
+If NOTHING fits well at all, output an empty array [] and we'll fuse clips word-by-word instead.
+Output ONLY a JSON array of clip numbers, or [] if nothing works."""},
                         {"role": "user", "content": f'Available clips:\n{candidate_list2}'},
                     ],
                     temperature=0.5,
@@ -316,6 +346,13 @@ If nothing fits well, pick the single least-bad option. Output ONLY a JSON array
                     picks2 = json.loads(pick_text2)
                 except json.JSONDecodeError:
                     picks2 = []
+
+                if not picks2:
+                    # GPT says nothing works -- try fusing multiple clip segments
+                    print(f"  \033[33m\u21b3\033[0m No good semantic match, trying to fuse clips...")
+                    fused = _fuse_from_candidates(message, remaining, client)
+                    if fused:
+                        return fused
 
                 clips = []
                 for pick_num in picks2:

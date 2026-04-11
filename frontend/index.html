@@ -400,6 +400,44 @@ body::before{
   color:var(--text-dim);
 }
 
+/* Candidates */
+.candidates{
+  display:none;
+  margin-bottom:24px;
+}
+
+.candidates.visible{display:block;animation:fade-in 0.3s ease-out}
+
+.candidates-label{
+  font-size:0.65rem;
+  color:var(--text-dim);
+  letter-spacing:0.12em;
+  text-transform:uppercase;
+  margin-bottom:8px;
+}
+
+.candidates-list{
+  max-height:200px;
+  overflow-y:auto;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:8px 0;
+}
+
+.candidate-item{
+  padding:4px 14px;
+  font-size:0.7rem;
+  color:var(--text-dim);
+  border-left:2px solid transparent;
+}
+
+.candidate-item.picked{
+  color:var(--green);
+  border-left-color:var(--green);
+  background:rgba(74,222,128,0.05);
+}
+
 /* Timeline */
 .timeline{
   display:none;
@@ -548,6 +586,8 @@ body::before{
     </div>
   </div>
 
+  <div class="candidates" id="candidates"></div>
+
   <div class="timeline" id="timeline">
     <div class="timeline-label">Assembly timeline</div>
     <div class="timeline-segments" id="timeline-segments"></div>
@@ -576,6 +616,7 @@ const audioEl = document.getElementById('audio');
 const timelineEl = document.getElementById('timeline');
 const segmentsEl = document.getElementById('timeline-segments');
 const transcriptionEl = document.getElementById('transcription');
+const candidatesEl = document.getElementById('candidates');
 const metaClips = document.getElementById('meta-clips');
 const metaDuration = document.getElementById('meta-duration');
 
@@ -721,6 +762,7 @@ async function doGenerate() {
   statusEl.className = 'status';
   playerEl.classList.remove('visible');
   timelineEl.classList.remove('visible');
+  candidatesEl.classList.remove('visible');
 
   try {
     const res = await fetch('/api/generate', {
@@ -753,6 +795,19 @@ async function doGenerate() {
       return `<div class="segment ${t.source}" style="flex:${pct}" title="${t.phrase} → ${t.transcript} [${t.source}]">${t.phrase}</div>`;
     }).join('');
     timelineEl.classList.add('visible');
+
+    // Candidates
+    if (data.candidates && data.candidates.length) {
+      const pickedTranscripts = new Set(data.timeline.map(t => t.transcript));
+      candidatesEl.innerHTML = `
+        <div class="candidates-label">${data.candidates.length} candidates scanned</div>
+        <div class="candidates-list">
+          ${data.candidates.map((c, i) =>
+            `<div class="candidate-item${pickedTranscripts.has(c.transcript) ? ' picked' : ''}">${i+1}. "${c.transcript}"</div>`
+          ).join('')}
+        </div>`;
+      candidatesEl.classList.add('visible');
+    }
 
     const tiers = data.timeline.reduce((acc, t) => { acc[t.source] = (acc[t.source] || 0) + 1; return acc; }, {});
     const parts = [];

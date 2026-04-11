@@ -212,6 +212,7 @@ def generate(body: dict):
         "total_segments": len(clips),
         "timeline": json.loads(timeline_path.read_text()),
         "transcription": heard,
+        "candidates": [{"transcript": c["transcript"], "word_count": c["word_count"]} for c in (getattr(decompose_and_match_semantic, '_last_candidates', None) or [])[:80]],
     }
 
 
