@@ -188,7 +188,46 @@ def generate(body: dict):
                     clips = decompose_and_match(message)
                 else:
                     clips = decompose_and_match_semantic(message)
-                log_q.put(("clips", clips))
+
+                if not clips:
+                    log_q.put(("error", "No matching clips found. Try something more conversational!"))
+                    return
+
+                print("Assembling with ElevenLabs SFX transitions...")
+                audio, timeline = assemble(clips, transitions=True, crossfade_ms=0)
+                print(f"Assembled {len(audio)}ms")
+
+                name = hashlib.md5(message.encode()).hexdigest()[:8]
+                mp3_path, timeline_path = save_output(audio, timeline, name=name)
+                clip_count = sum(1 for c in clips if c["source"] not in ("backfill",))
+
+                print("Transcribing with ElevenLabs Scribe v2...")
+                heard = ""
+                try:
+                    from elevenlabs import ElevenLabs
+                    el_client = ElevenLabs()
+                    with open(mp3_path, "rb") as f:
+                        scribe_resp = el_client.speech_to_text.convert(
+                            file=f, model_id="scribe_v2",
+                            timestamps_granularity="word", tag_audio_events=False,
+                        )
+                    heard = scribe_resp.text.strip() if scribe_resp.text else ""
+                    print(f"Heard: \"{heard}\"")
+                except Exception:
+                    pass
+
+                candidates = getattr(decompose_and_match_semantic, '_last_candidates', None) or []
+
+                log_q.put(("result", {
+                    "audio_url": f"/output/{mp3_path.name}",
+                    "duration_ms": len(audio),
+                    "clip_count": clip_count,
+                    "total_segments": len(clips),
+                    "timeline": json.loads(timeline_path.read_text()),
+                    "transcription": heard,
+                    "candidates": [{"transcript": c["transcript"], "word_count": c["word_count"]} for c in candidates],
+                }))
+
             except Exception as e:
                 log_q.put(("error", str(e)))
             finally:
@@ -201,7 +240,7 @@ def generate(body: dict):
         # Stream log lines as SSE
         while True:
             try:
-                msg_type, msg_data = log_q.get(timeout=60)
+                msg_type, msg_data = log_q.get(timeout=120)
             except queue.Empty:
                 break
 
@@ -210,39 +249,8 @@ def generate(body: dict):
             elif msg_type == "error":
                 yield f"data: {json.dumps({'type': 'error', 'text': msg_data})}\n\n"
                 break
-            elif msg_type == "clips":
-                clips = msg_data
-                if not clips:
-                    yield f"data: {json.dumps({'type': 'error', 'text': 'No matching clips found. Try something more conversational!'})}\n\n"
-                    continue
-
-                try:
-                    audio, timeline = assemble(clips, transitions=True, crossfade_ms=0)
-                except Exception as e:
-                    yield f"data: {json.dumps({'type': 'error', 'text': f'Assembly failed: {e}'})}\n\n"
-                    continue
-
-                name = hashlib.md5(message.encode()).hexdigest()[:8]
-                mp3_path, timeline_path = save_output(audio, timeline, name=name)
-                clip_count = sum(1 for c in clips if c["source"] not in ("backfill",))
-
-                heard = ""
-                try:
-                    from elevenlabs import ElevenLabs
-                    el_client = ElevenLabs()
-                    with open(mp3_path, "rb") as f:
-                        scribe_resp = el_client.speech_to_text.convert(
-                            file=f, model_id="scribe_v2",
-                            timestamps_granularity="word", tag_audio_events=False,
-                        )
-                    heard = scribe_resp.text.strip() if scribe_resp.text else ""
-                except Exception:
-                    pass
-
-                candidates = getattr(decompose_and_match_semantic, '_last_candidates', None) or []
-
-                yield f"data: {json.dumps({'type': 'result', 'audio_url': f'/output/{mp3_path.name}', 'duration_ms': len(audio), 'clip_count': clip_count, 'total_segments': len(clips), 'timeline': json.loads(timeline_path.read_text()), 'transcription': heard, 'candidates': [{'transcript': c['transcript'], 'word_count': c['word_count']} for c in candidates]})}\n\n"
-
+            elif msg_type == "result":
+                yield f"data: {json.dumps({'type': 'result', **msg_data})}\n\n"
             elif msg_type == "done":
                 break
 

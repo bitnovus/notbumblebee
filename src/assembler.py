@@ -120,10 +120,11 @@ def assemble(
         if i > 0 and transitions:
             transition = random_transition(sfx_lib)
             if transition:
-                # Keep transitions short and subtle
-                transition = transition[:200]  # max 200ms
-                transition = normalize_volume(transition, target_dbfs=-32.0)  # quiet
-                transition = transition.fade_in(20).fade_out(50)  # smooth edges
+                print(f"  \033[2m+ ElevenLabs SFX transition\033[0m")
+                # Keep transitions short but audible
+                transition = transition[:300]  # max 300ms
+                transition = normalize_volume(transition, target_dbfs=-22.0)  # audible
+                transition = transition.fade_in(30).fade_out(80)  # smooth edges
                 final += transition
                 position_ms = len(final)
 
