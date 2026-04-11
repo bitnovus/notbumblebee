@@ -425,7 +425,7 @@ body::before{
   font-size:0.65rem;
   color:var(--text-dim);
   line-height:1.6;
-  max-height:300px;
+  height:120px;
   overflow-y:auto;
   white-space:pre-wrap;
   word-break:break-word;
@@ -448,7 +448,7 @@ body::before{
 }
 
 .candidates-list{
-  max-height:200px;
+  height:200px;
   overflow-y:auto;
   background:var(--surface);
   border:1px solid var(--border);
@@ -608,6 +608,10 @@ body::before{
 
   <div class="status" id="status"></div>
 
+  <div class="pipeline-log" id="pipeline-log"></div>
+
+  <div class="candidates" id="candidates"></div>
+
   <div class="player" id="player">
     <audio id="audio" controls></audio>
     <div class="player-transcription" id="transcription"></div>
@@ -616,10 +620,6 @@ body::before{
       <span id="meta-duration"></span>
     </div>
   </div>
-
-  <div class="pipeline-log" id="pipeline-log"></div>
-
-  <div class="candidates" id="candidates"></div>
 
   <div class="timeline" id="timeline">
     <div class="timeline-label">Assembly timeline</div>
@@ -798,12 +798,12 @@ async function doGenerate() {
   statusEl.className = 'status';
   playerEl.classList.remove('visible');
   timelineEl.classList.remove('visible');
-  candidatesEl.classList.remove('visible');
-  logEl.classList.remove('visible');
 
-  // Show log area immediately
+  // Show log + candidates areas immediately with fixed heights to prevent layout shift
   logEl.innerHTML = `<div class="pipeline-log-label">Pipeline log</div><pre id="log-pre"></pre>`;
   logEl.classList.add('visible');
+  candidatesEl.innerHTML = `<div class="candidates-label">Scanning candidates...</div><div class="candidates-list"></div>`;
+  candidatesEl.classList.add('visible');
   const logPre = document.getElementById('log-pre');
 
   try {
@@ -835,20 +835,30 @@ async function doGenerate() {
           if (payload.text.startsWith('__CANDIDATES__')) {
             try {
               const cands = JSON.parse(payload.text.slice(14));
-              candidatesEl.innerHTML = `
-                <div class="candidates-label">${cands.length} candidates scanned</div>
-                <div class="candidates-list">
-                  ${cands.map((c, i) =>
-                    `<div class="candidate-item">${i+1}. "${c.transcript}"</div>`
-                  ).join('')}
-                </div>`;
-              candidatesEl.classList.add('visible');
+              const label = candidatesEl.querySelector('.candidates-label');
+              const list = candidatesEl.querySelector('.candidates-list');
+              if (label) label.textContent = `${cands.length} candidates scanned`;
+              if (list) list.innerHTML = cands.map((c, i) =>
+                `<div class="candidate-item">${i+1}. "${c.transcript}"</div>`
+              ).join('');
             } catch {}
             continue;
           }
           logPre.textContent += payload.text + '\n';
           logPre.scrollTop = logPre.scrollHeight;
           statusEl.textContent = payload.text;
+
+          // Highlight picked clips in candidates as they appear in the log
+          if (payload.text.startsWith('✓ "')) {
+            const picked = payload.text.slice(3, payload.text.lastIndexOf('"'));
+            candidatesEl.querySelectorAll('.candidate-item').forEach(el => {
+              const text = el.textContent.replace(/^\d+\.\s*"?/, '').replace(/"$/, '');
+              if (text === picked) {
+                el.classList.add('picked');
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            });
+          }
         } else if (payload.type === 'error') {
           throw new Error(payload.text);
         } else if (payload.type === 'result') {
@@ -865,6 +875,7 @@ async function doGenerate() {
     metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
     metaDuration.textContent = `${(data.duration_ms / 1000).toFixed(1)}s`;
     playerEl.classList.add('visible');
+    playerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     audioEl.play().catch(() => {});
 
     // Timeline
@@ -884,8 +895,9 @@ async function doGenerate() {
       });
     }
 
-    statusEl.textContent = `${data.clip_count}/${data.total_segments} from clips`;
-    statusEl.className = 'status success';
+    metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
+    statusEl.textContent = '';
+    statusEl.className = 'status';
   } catch (err) {
     statusEl.textContent = err.message || 'Something went wrong';
     statusEl.className = 'status error';
