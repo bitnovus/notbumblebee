@@ -1,6 +1,7 @@
 .venv/
 data/transcripts.jsonl
 data/embeddings.npz
+data/embeddings_text.npz
 data/sfx_cache/
 output/
 __pycache__/

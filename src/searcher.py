@@ -20,23 +20,22 @@ class SearchResult:
     is_sentence_final: bool = False
 
 
-# Lazy-loaded CLAP model singleton
-_clap_model = None
+_openai_client = None
 
 
-def _get_clap_model():
-    global _clap_model
-    if _clap_model is None:
-        from laion_clap import CLAP_Module
-        _clap_model = CLAP_Module(enable_fusion=False)
-        _clap_model.load_ckpt()
-    return _clap_model
+def _get_openai_client():
+    global _openai_client
+    if _openai_client is None:
+        from openai import OpenAI
+        _openai_client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    return _openai_client
 
 
 def _get_text_embedding(text: str) -> list[float]:
-    model = _get_clap_model()
-    emb = model.get_text_embedding([text], use_tensor=False)
-    return emb[0].tolist()
+    """Get OpenAI text embedding for semantic similarity search."""
+    client = _get_openai_client()
+    resp = client.embeddings.create(model="text-embedding-3-small", input=[text])
+    return resp.data[0].embedding
 
 
 def _get_namespace():

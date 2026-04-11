@@ -12,7 +12,7 @@ import turbopuffer
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 TRANSCRIPTS_FILE = DATA_DIR / "transcripts.jsonl"
-EMBEDDINGS_FILE = DATA_DIR / "embeddings.npz"
+EMBEDDINGS_FILE = DATA_DIR / "embeddings_text.npz"
 NAMESPACE = "notbumblebee"
 BATCH_SIZE = 200
 
