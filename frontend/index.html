@@ -941,8 +941,15 @@ generateBtn.addEventListener('click', doGenerate);
 
 const luckyBtn = document.getElementById('lucky-btn');
 luckyBtn.addEventListener('click', () => {
+  // Lucky always uses lo-fi mode
   doGenerate('lucky');
 });
+
+// Show/hide lucky button based on mode (only visible in lo-fi)
+function updateLuckyVisibility() {
+  luckyBtn.style.display = currentMode === 'lofi' ? '' : 'none';
+}
+updateLuckyVisibility();
 
 // Mode toggle
 document.querySelectorAll('.mode-btn').forEach(btn => {
@@ -953,6 +960,7 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
     suggestionsEl.classList.remove('visible');
     coverageEl.innerHTML = '';
     if (input.value.trim()) debouncedCoverage();
+    updateLuckyVisibility();
   });
 });
 

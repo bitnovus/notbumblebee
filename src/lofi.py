@@ -88,7 +88,7 @@ def _lofi_process_dialogue(dialogue: AudioSegment) -> AudioSegment:
     return combined
 
 
-def _lofi_mix(music: AudioSegment, dialogue: AudioSegment, vinyl_crackle: AudioSegment | None = None) -> AudioSegment:
+def _lofi_mix(music: AudioSegment, dialogue: AudioSegment) -> AudioSegment:
     """Mix music + dialogue with ducking and vinyl crackle."""
     music_duration = len(music)
     dialogue_duration = len(dialogue)
@@ -130,16 +130,6 @@ def _lofi_mix(music: AudioSegment, dialogue: AudioSegment, vinyl_crackle: AudioS
 
     # Mix
     mixed = ducked_music.overlay(dialogue_padded)
-
-    # Add vinyl crackle throughout
-    if vinyl_crackle:
-        crackle = vinyl_crackle
-        # Loop crackle to fill duration
-        while len(crackle) < len(mixed):
-            crackle = crackle + vinyl_crackle
-        crackle = crackle[:len(mixed)]
-        crackle = normalize_volume(crackle, target_dbfs=-32.0)
-        mixed = mixed.overlay(crackle)
 
     # Fade in/out
     mixed = mixed.fade_in(2000).fade_out(3000)
@@ -206,14 +196,10 @@ Examples:
     music = _generate_music(mood_prompt, duration_ms=music_duration)
     print(f"  \033[32m\u2713\033[0m {len(music)}ms generated ({time.time()-t0:.1f}s)")
 
-    # Step 4: Load vinyl crackle
-    sfx_lib = load_sfx_library()
-    vinyl = sfx_lib.get("static", [None])[0]
-
-    # Step 5: Mix
+    # Step 4: Mix
     print("  \033[36mMixing lo-fi track...\033[0m")
     t0 = time.time()
-    mixed = _lofi_mix(music, clip_audio, vinyl_crackle=vinyl)
+    mixed = _lofi_mix(music, clip_audio)
     print(f"  \033[32m\u2713\033[0m {len(mixed)}ms mixed ({time.time()-t0:.1f}s)")
 
     metadata = {
