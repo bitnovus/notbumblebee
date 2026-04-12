@@ -5,24 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>notbumblebee</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 
 :root{
-  --bg:#0a0a0c;
-  --surface:#131318;
-  --surface2:#1a1a22;
-  --border:#2a2a35;
-  --text:#e8e4dd;
-  --text-dim:#706e68;
-  --amber:#e8a430;
-  --amber-dim:#b87a1a;
-  --green:#4ade80;
-  --red:#f87171;
-  --blue:#60a5fa;
-  --mono:'Space Mono',monospace;
-  --serif:'Instrument Serif',Georgia,serif;
+  --bg:#12100e;
+  --surface:#1c1816;
+  --surface2:#241f1b;
+  --border:#2e2520;
+  --border-light:#3d3530;
+  --text:#ede6db;
+  --text-dim:#8a7e74;
+  --accent:#d4856b;
+  --accent-dim:#a3654f;
+  --gold:#c4a265;
+  --green:#7a9e7e;
+  --red:#c97070;
+  --blue:#7ea8c4;
+  --mono:'IBM Plex Mono',monospace;
+  --serif:'Libre Baskerville',Georgia,serif;
 }
 
 body{
@@ -33,102 +35,115 @@ body{
   overflow-x:hidden;
 }
 
-/* Scanline overlay */
+/* Film grain overlay */
 body::after{
   content:'';
   position:fixed;
   inset:0;
-  background:repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 2px,
-    rgba(0,0,0,0.08) 2px,
-    rgba(0,0,0,0.08) 4px
-  );
+  opacity:0.035;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size:128px;
   pointer-events:none;
   z-index:999;
 }
 
-/* Warm CRT glow */
+/* Warm lamplight glow */
 body::before{
   content:'';
   position:fixed;
   inset:0;
-  background:radial-gradient(ellipse at 50% 40%, rgba(232,164,48,0.03) 0%, transparent 70%);
+  background:
+    radial-gradient(ellipse at 50% 30%, rgba(212,133,107,0.04) 0%, transparent 60%),
+    radial-gradient(ellipse at 50% 100%, rgba(18,16,14,0.8) 0%, transparent 50%);
   pointer-events:none;
   z-index:998;
 }
 
 .container{
-  max-width:720px;
+  max-width:680px;
   margin:0 auto;
-  padding:60px 24px 120px;
+  padding:72px 24px 120px;
+  animation:page-in 0.8s ease-out;
+}
+
+@keyframes page-in{
+  from{opacity:0;transform:translateY(12px)}
+  to{opacity:1;transform:translateY(0)}
 }
 
 /* Header */
 .header{
-  margin-bottom:48px;
+  margin-bottom:52px;
   text-align:center;
 }
 
 .logo{
   font-family:var(--serif);
-  font-size:3.2rem;
+  font-size:2.8rem;
   font-style:italic;
-  color:var(--amber);
-  letter-spacing:-0.02em;
+  font-weight:400;
+  color:var(--accent);
+  letter-spacing:-0.01em;
   line-height:1;
-  margin-bottom:8px;
-  text-shadow:0 0 40px rgba(232,164,48,0.3);
+  margin-bottom:12px;
+  text-shadow:0 0 60px rgba(212,133,107,0.2);
 }
 
 .tagline{
-  font-size:0.7rem;
+  font-size:0.65rem;
   color:var(--text-dim);
-  letter-spacing:0.15em;
+  letter-spacing:0.2em;
   text-transform:uppercase;
 }
 
-/* Frequency band decoration */
-.freq-band{
-  display:flex;
-  align-items:flex-end;
-  justify-content:center;
-  gap:3px;
-  height:24px;
-  margin:20px 0 0;
-  opacity:0.4;
+/* Vinyl grooves decoration */
+.vinyl-grooves{
+  margin:24px auto 0;
+  width:60px;
+  height:30px;
+  position:relative;
+  opacity:0.2;
 }
 
-.freq-bar{
-  width:3px;
-  background:var(--amber);
-  border-radius:1px;
-  animation:freq-pulse 1.5s ease-in-out infinite alternate;
+.vinyl-grooves::before,
+.vinyl-grooves::after{
+  content:'';
+  position:absolute;
+  left:50%;
+  bottom:0;
+  transform:translateX(-50%);
+  border:1px solid var(--accent);
+  border-radius:50% 50% 0 0;
+  border-bottom:none;
 }
 
-@keyframes freq-pulse{
-  0%{opacity:0.3;height:4px}
-  100%{opacity:1;height:20px}
+.vinyl-grooves::before{
+  width:60px;
+  height:30px;
+}
+
+.vinyl-grooves::after{
+  width:36px;
+  height:18px;
 }
 
 /* Input area */
 .input-area{
   position:relative;
-  margin-bottom:24px;
+  margin-bottom:16px;
 }
 
 .input-wrapper{
   position:relative;
   background:var(--surface);
   border:1px solid var(--border);
-  border-radius:8px;
-  transition:border-color 0.2s;
+  border-radius:10px;
+  transition:border-color 0.3s, box-shadow 0.3s;
 }
 
 .input-wrapper:focus-within{
-  border-color:var(--amber-dim);
-  box-shadow:0 0 0 1px var(--amber-dim),0 0 30px rgba(232,164,48,0.05);
+  border-color:var(--accent-dim);
+  box-shadow:0 0 0 1px var(--accent-dim), 0 0 40px rgba(212,133,107,0.06);
 }
 
 #message-input{
@@ -137,48 +152,47 @@ body::before{
   border:none;
   color:var(--text);
   font-family:var(--mono);
-  font-size:1rem;
-  padding:16px 20px;
+  font-size:0.9rem;
+  padding:18px 20px;
   outline:none;
   line-height:1.5;
 }
 
 #message-input::placeholder{
   color:var(--text-dim);
+  font-family:var(--serif);
   font-style:italic;
+  font-size:0.85rem;
 }
 
-/* Coverage display */
-.coverage{
-  padding:0 20px 14px;
-  min-height:28px;
+/* Vibe presets */
+.presets{
   display:flex;
   flex-wrap:wrap;
-  gap:4px 6px;
-  font-size:0.8rem;
+  gap:8px;
+  margin-bottom:20px;
+  justify-content:center;
 }
 
-.cov-word{
-  padding:2px 6px;
-  border-radius:3px;
-  transition:all 0.15s;
-  border:1px solid transparent;
-}
-
-.cov-word.clip{
-  color:var(--green);
-  border-color:rgba(74,222,128,0.2);
-  background:rgba(74,222,128,0.06);
-}
-
-.cov-word.tts{
-  color:var(--red);
-  border-color:rgba(248,113,113,0.2);
-  background:rgba(248,113,113,0.06);
-}
-
-.cov-word.unknown{
+.preset{
+  background:var(--surface);
+  border:1px solid var(--border);
   color:var(--text-dim);
+  font-family:var(--serif);
+  font-style:italic;
+  font-size:0.72rem;
+  padding:6px 14px;
+  border-radius:20px;
+  cursor:pointer;
+  transition:all 0.25s;
+}
+
+.preset:hover{
+  color:var(--accent);
+  border-color:var(--accent-dim);
+  background:rgba(212,133,107,0.06);
+  transform:translateY(-1px);
+  box-shadow:0 4px 16px rgba(212,133,107,0.08);
 }
 
 /* Suggestions */
@@ -191,15 +205,15 @@ body::before{
   margin-top:4px;
   background:var(--surface2);
   border:1px solid var(--border);
-  border-radius:8px;
+  border-radius:10px;
   overflow:hidden;
   display:none;
-  box-shadow:0 8px 32px rgba(0,0,0,0.5);
+  box-shadow:0 8px 32px rgba(0,0,0,0.4);
 }
 
 .suggestions.visible{
   display:block;
-  animation:fade-in 0.12s ease-out;
+  animation:fade-in 0.15s ease-out;
 }
 
 @keyframes fade-in{
@@ -207,47 +221,34 @@ body::before{
   to{opacity:1;transform:translateY(0)}
 }
 
+@keyframes slide-up{
+  from{opacity:0;transform:translateY(12px)}
+  to{opacity:1;transform:translateY(0)}
+}
+
 .suggestion{
   padding:10px 20px;
   cursor:pointer;
-  font-size:0.85rem;
+  font-size:0.8rem;
   color:var(--text-dim);
-  transition:all 0.1s;
-  border-bottom:1px solid rgba(255,255,255,0.03);
-  display:flex;
-  align-items:center;
-  gap:10px;
+  transition:all 0.15s;
+  border-bottom:1px solid rgba(255,255,255,0.02);
 }
 
 .suggestion:last-child{border-bottom:none}
-
 .suggestion:hover,.suggestion.active{
-  background:rgba(232,164,48,0.08);
+  background:rgba(212,133,107,0.08);
   color:var(--text);
-}
-
-.suggestion::before{
-  content:'';
-  width:6px;
-  height:6px;
-  border-radius:50%;
-  background:var(--amber);
-  opacity:0;
-  transition:opacity 0.1s;
-}
-
-.suggestion:hover::before,.suggestion.active::before{
-  opacity:1;
 }
 
 /* Mode toggle */
 .mode-toggle{
   display:flex;
   gap:2px;
-  margin-bottom:12px;
+  margin-bottom:16px;
   background:var(--surface);
   border:1px solid var(--border);
-  border-radius:6px;
+  border-radius:8px;
   padding:3px;
   width:fit-content;
 }
@@ -257,24 +258,24 @@ body::before{
   border:none;
   color:var(--text-dim);
   font-family:var(--mono);
-  font-size:0.7rem;
+  font-size:0.65rem;
   letter-spacing:0.08em;
   text-transform:uppercase;
   padding:6px 16px;
-  border-radius:4px;
+  border-radius:6px;
   cursor:pointer;
-  transition:all 0.15s;
+  transition:all 0.2s;
 }
 
 .mode-btn:hover{color:var(--text)}
 
 .mode-btn.active{
-  background:var(--amber);
+  background:var(--accent);
   color:var(--bg);
-  font-weight:700;
+  font-weight:600;
 }
 
-/* Generate button */
+/* Action buttons */
 .actions{
   display:flex;
   gap:12px;
@@ -283,66 +284,57 @@ body::before{
 
 #generate-btn{
   flex:1;
-  background:var(--amber);
+  background:linear-gradient(135deg, var(--accent) 0%, var(--accent-dim) 100%);
   color:var(--bg);
   border:none;
-  padding:14px 24px;
+  padding:15px 24px;
   font-family:var(--mono);
-  font-size:0.85rem;
-  font-weight:700;
-  letter-spacing:0.08em;
+  font-size:0.8rem;
+  font-weight:600;
+  letter-spacing:0.1em;
   text-transform:uppercase;
-  border-radius:6px;
+  border-radius:8px;
   cursor:pointer;
-  transition:all 0.15s;
+  transition:all 0.2s;
   position:relative;
   overflow:hidden;
 }
 
 #generate-btn:hover{
-  background:#f0b040;
   transform:translateY(-1px);
-  box-shadow:0 4px 20px rgba(232,164,48,0.3);
+  box-shadow:0 6px 24px rgba(212,133,107,0.25);
 }
 
-#generate-btn:active{
-  transform:translateY(0);
-}
+#generate-btn:active{transform:translateY(0)}
 
 #lucky-btn{
   background:transparent;
-  color:var(--amber);
-  border:1px solid var(--amber-dim);
-  padding:14px 24px;
-  font-family:var(--mono);
+  color:var(--gold);
+  border:1px solid rgba(196,162,101,0.3);
+  padding:15px 20px;
+  font-family:var(--serif);
+  font-style:italic;
   font-size:0.75rem;
-  letter-spacing:0.08em;
-  border-radius:6px;
+  border-radius:8px;
   cursor:pointer;
-  transition:all 0.15s;
+  transition:all 0.2s;
   white-space:nowrap;
 }
 
 #lucky-btn:hover{
-  background:rgba(232,164,48,0.1);
-  border-color:var(--amber);
+  background:rgba(196,162,101,0.08);
+  border-color:var(--gold);
+  transform:translateY(-1px);
 }
 
-#lucky-btn:disabled{
-  opacity:0.4;
-  cursor:not-allowed;
-}
-
-#generate-btn:disabled{
-  opacity:0.4;
+#lucky-btn:disabled,#generate-btn:disabled{
+  opacity:0.35;
   cursor:not-allowed;
   transform:none;
   box-shadow:none;
 }
 
-#generate-btn.loading{
-  color:transparent;
-}
+#generate-btn.loading{color:transparent}
 
 #generate-btn.loading::after{
   content:'';
@@ -352,74 +344,69 @@ body::before{
   align-items:center;
   justify-content:center;
   color:var(--bg);
-  font-size:0.8rem;
-  animation:dot-pulse 1s infinite;
+  font-size:0.75rem;
+  letter-spacing:0.1em;
+  animation:gen-pulse 1.2s ease-in-out infinite;
 }
 
-@keyframes dot-pulse{
-  0%,100%{content:'TUNING . . .'}
-  33%{content:'TUNING . .'}
-  66%{content:'TUNING .'}
+@keyframes gen-pulse{
+  0%,100%{content:'GENERATING . . .'}
+  33%{content:'GENERATING . .'}
+  66%{content:'GENERATING .'}
 }
 
 /* Status */
 .status{
   text-align:center;
-  font-size:0.75rem;
+  font-size:0.7rem;
   color:var(--text-dim);
   margin-bottom:24px;
   min-height:20px;
   transition:color 0.2s;
 }
 
-.status.success{color:var(--green)}
 .status.error{color:var(--red)}
 
 /* Audio player */
 .player{
   display:none;
   background:var(--surface);
-  border:1px solid var(--border);
-  border-radius:8px;
-  padding:20px;
+  border:2px solid var(--border);
+  border-radius:12px;
+  padding:24px;
   margin-bottom:24px;
 }
 
-.player.visible{display:block;animation:fade-in 0.3s ease-out}
+.player.visible{display:block;animation:slide-up 0.4s ease-out}
 
 .player audio{
   width:100%;
   height:36px;
-  filter:sepia(0.3) saturate(1.5);
+  border-radius:4px;
+  filter:sepia(0.2) saturate(1.2) brightness(0.9);
 }
 
 .player-transcription{
-  margin-top:14px;
-  padding:10px 14px;
-  background:rgba(232,164,48,0.06);
-  border:1px solid rgba(232,164,48,0.15);
-  border-radius:5px;
+  margin-top:16px;
+  padding:14px 18px;
+  background:rgba(212,133,107,0.05);
+  border:1px solid rgba(212,133,107,0.12);
+  border-radius:8px;
   font-family:var(--serif);
   font-style:italic;
   font-size:1rem;
-  color:var(--amber);
-  line-height:1.5;
+  color:var(--accent);
+  line-height:1.6;
 }
 
-.player-transcription::before{
-  content:'\201C';
-  opacity:0.4;
-}
-
-.player-transcription::after{
-  content:'\201D';
-  opacity:0.4;
-}
+.player-transcription::before{content:'\201C';opacity:0.3}
+.player-transcription::after{content:'\201D';opacity:0.3}
 
 .player-mood{
-  margin-top:8px;
-  font-size:0.7rem;
+  margin-top:10px;
+  font-size:0.68rem;
   color:var(--text-dim);
+  font-family:var(--serif);
   font-style:italic;
   display:none;
 }
@@ -429,9 +416,176 @@ body::before{
 .player-meta{
   display:flex;
   justify-content:space-between;
-  margin-top:12px;
-  font-size:0.7rem;
+  margin-top:14px;
+  font-size:0.68rem;
   color:var(--text-dim);
+}
+
+/* Stage tracker */
+.stage-tracker{
+  display:none;
+  margin-bottom:24px;
+}
+
+.stage-tracker.visible{display:block;animation:slide-up 0.3s ease-out}
+
+.stages{
+  display:flex;
+  gap:4px;
+}
+
+.stage{
+  flex:1;
+  text-align:center;
+  padding:10px 8px;
+  border-radius:8px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  transition:all 0.4s ease;
+}
+
+.stage-num{
+  font-size:0.55rem;
+  color:var(--text-dim);
+  letter-spacing:0.08em;
+  text-transform:uppercase;
+  margin-bottom:4px;
+}
+
+.stage-name{
+  font-family:var(--serif);
+  font-style:italic;
+  font-size:0.68rem;
+  color:var(--text-dim);
+  transition:color 0.3s;
+}
+
+.stage.active{
+  border-color:var(--accent-dim);
+  background:rgba(212,133,107,0.06);
+}
+
+.stage.active .stage-name{
+  color:var(--accent);
+}
+
+.stage.active .stage-num{
+  color:var(--accent);
+}
+
+.stage.active::after{
+  content:'';
+  display:block;
+  margin:6px auto 0;
+  width:16px;
+  height:2px;
+  background:var(--accent);
+  border-radius:1px;
+  animation:stage-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes stage-pulse{
+  0%,100%{opacity:0.3;width:16px}
+  50%{opacity:1;width:24px}
+}
+
+.stage.done{
+  border-color:rgba(122,158,126,0.3);
+  background:rgba(122,158,126,0.04);
+}
+
+.stage.done .stage-name{color:var(--green)}
+.stage.done .stage-num{color:var(--green)}
+
+.stage.done::after{
+  content:'\2713';
+  display:block;
+  margin-top:4px;
+  font-size:0.6rem;
+  color:var(--green);
+}
+
+.stage.skipped{
+  opacity:0.35;
+}
+
+.stage.skipped .stage-name{
+  text-decoration:line-through;
+  font-size:0.6rem;
+}
+
+.stage.skipped::after{
+  content:'skipped';
+  display:block;
+  margin-top:4px;
+  font-size:0.48rem;
+  color:var(--text-dim);
+  letter-spacing:0.05em;
+}
+
+/* Musical arc */
+.arc{
+  display:none;
+  margin-bottom:24px;
+}
+
+.arc.visible{display:block;animation:slide-up 0.3s ease-out}
+
+.arc-label{
+  font-size:0.6rem;
+  color:var(--text-dim);
+  letter-spacing:0.12em;
+  text-transform:uppercase;
+  margin-bottom:8px;
+}
+
+.arc-bar{
+  display:flex;
+  gap:2px;
+  border-radius:8px;
+  overflow:hidden;
+  height:48px;
+}
+
+.arc-section{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding:4px 6px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-top:2px solid var(--border-light);
+  transition:all 0.3s;
+  overflow:hidden;
+  min-width:0;
+}
+
+.arc-section.dialogue{
+  border-top-color:var(--accent);
+  background:rgba(212,133,107,0.08);
+}
+
+.arc-section-name{
+  font-family:var(--serif);
+  font-style:italic;
+  font-size:0.6rem;
+  color:var(--text-dim);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  max-width:100%;
+}
+
+.arc-section.dialogue .arc-section-name{
+  color:var(--accent);
+}
+
+.arc-section-dur{
+  font-size:0.5rem;
+  color:var(--text-dim);
+  opacity:0.6;
+  margin-top:2px;
 }
 
 /* Pipeline log */
@@ -440,10 +594,10 @@ body::before{
   margin-bottom:24px;
 }
 
-.pipeline-log.visible{display:block;animation:fade-in 0.3s ease-out}
+.pipeline-log.visible{display:block;animation:slide-up 0.3s ease-out}
 
 .pipeline-log-label{
-  font-size:0.65rem;
+  font-size:0.6rem;
   color:var(--text-dim);
   letter-spacing:0.12em;
   text-transform:uppercase;
@@ -453,12 +607,12 @@ body::before{
 .pipeline-log pre{
   background:var(--surface);
   border:1px solid var(--border);
-  border-radius:6px;
+  border-radius:8px;
   padding:12px 14px;
   font-family:var(--mono);
-  font-size:0.65rem;
-  color:var(--text-dim);
-  line-height:1.6;
+  font-size:0.62rem;
+  color:var(--green);
+  line-height:1.7;
   height:120px;
   overflow-y:auto;
   white-space:pre-wrap;
@@ -471,10 +625,10 @@ body::before{
   margin-bottom:24px;
 }
 
-.candidates.visible{display:block;animation:fade-in 0.3s ease-out}
+.candidates.visible{display:block;animation:slide-up 0.3s ease-out}
 
 .candidates-label{
-  font-size:0.65rem;
+  font-size:0.6rem;
   color:var(--text-dim);
   letter-spacing:0.12em;
   text-transform:uppercase;
@@ -486,32 +640,31 @@ body::before{
   overflow-y:auto;
   background:var(--surface);
   border:1px solid var(--border);
-  border-radius:6px;
+  border-radius:8px;
   padding:8px 0;
 }
 
 .candidate-item{
   padding:4px 14px;
-  font-size:0.7rem;
+  font-size:0.68rem;
   color:var(--text-dim);
   border-left:2px solid transparent;
+  transition:all 0.15s;
 }
 
 .candidate-item.picked{
   color:var(--green);
   border-left-color:var(--green);
-  background:rgba(74,222,128,0.05);
+  background:rgba(122,158,126,0.06);
 }
 
 /* Timeline */
-.timeline{
-  display:none;
-}
+.timeline{display:none}
 
-.timeline.visible{display:block;animation:fade-in 0.3s ease-out}
+.timeline.visible{display:block;animation:slide-up 0.3s ease-out}
 
 .timeline-label{
-  font-size:0.65rem;
+  font-size:0.6rem;
   color:var(--text-dim);
   letter-spacing:0.12em;
   text-transform:uppercase;
@@ -521,9 +674,9 @@ body::before{
 .timeline-segments{
   display:flex;
   gap:2px;
-  border-radius:6px;
+  border-radius:8px;
   overflow:hidden;
-  height:40px;
+  height:36px;
   margin-bottom:8px;
 }
 
@@ -531,48 +684,51 @@ body::before{
   display:flex;
   align-items:center;
   justify-content:center;
-  font-size:0.65rem;
+  font-size:0.6rem;
   padding:0 8px;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
   cursor:default;
   transition:filter 0.15s;
-  position:relative;
 }
 
-.segment:hover{
-  filter:brightness(1.3);
-}
+.segment:hover{filter:brightness(1.2)}
 
 .segment.exact{
-  background:rgba(74,222,128,0.15);
+  background:rgba(122,158,126,0.15);
   color:var(--green);
   border-bottom:2px solid var(--green);
 }
 
 .segment.fuzzy{
-  background:rgba(232,164,48,0.15);
-  color:var(--amber);
-  border-bottom:2px solid var(--amber);
+  background:rgba(196,162,101,0.15);
+  color:var(--gold);
+  border-bottom:2px solid var(--gold);
 }
 
 .segment.semantic{
-  background:rgba(96,165,250,0.15);
+  background:rgba(126,168,196,0.15);
   color:var(--blue);
   border-bottom:2px solid var(--blue);
 }
 
 .segment.backfill{
-  background:rgba(248,113,113,0.12);
+  background:rgba(201,112,112,0.12);
   color:var(--red);
   border-bottom:2px solid var(--red);
+}
+
+.segment.lofi{
+  background:rgba(212,133,107,0.12);
+  color:var(--accent);
+  border-bottom:2px solid var(--accent);
 }
 
 .timeline-legend{
   display:flex;
   gap:16px;
-  font-size:0.65rem;
+  font-size:0.6rem;
   color:var(--text-dim);
 }
 
@@ -589,23 +745,27 @@ body::before{
 }
 
 .legend-dot.exact{background:var(--green)}
-.legend-dot.fuzzy{background:var(--amber)}
+.legend-dot.fuzzy{background:var(--gold)}
 .legend-dot.semantic{background:var(--blue)}
 .legend-dot.backfill{background:var(--red)}
 
 /* Footer */
 .footer{
-  margin-top:60px;
+  margin-top:64px;
   text-align:center;
-  font-size:0.6rem;
+  font-size:0.58rem;
   color:var(--text-dim);
-  opacity:0.5;
+  opacity:0.4;
+  line-height:1.8;
 }
 
 .footer a{
-  color:var(--amber-dim);
+  color:var(--accent-dim);
   text-decoration:none;
+  transition:color 0.2s;
 }
+
+.footer a:hover{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -613,8 +773,8 @@ body::before{
 <div class="container">
   <header class="header">
     <div class="logo">notbumblebee</div>
-    <div class="tagline">speak through movie clips</div>
-    <div class="freq-band" id="freq-band"></div>
+    <div class="tagline">lo-fi beats &middot; movie dialogue</div>
+    <div class="vinyl-grooves"></div>
   </header>
 
   <div class="input-area">
@@ -622,28 +782,44 @@ body::before{
       <input
         id="message-input"
         type="text"
-        placeholder="type a message..."
+        placeholder="describe a vibe..."
         autocomplete="off"
         spellcheck="false"
       >
-      <div class="coverage" id="coverage"></div>
     </div>
     <div class="suggestions" id="suggestions"></div>
   </div>
 
+  <div class="presets" id="presets">
+    <button class="preset" data-vibe="rainy afternoon">rainy afternoon</button>
+    <button class="preset" data-vibe="3am thoughts">3am thoughts</button>
+    <button class="preset" data-vibe="nostalgic summer">nostalgic summer</button>
+    <button class="preset" data-vibe="midnight drive">midnight drive</button>
+    <button class="preset" data-vibe="coffee shop morning">coffee shop morning</button>
+  </div>
+
   <div class="mode-toggle">
-    <button class="mode-btn active" data-mode="bumblebee">Movie Speak</button>
-    <button class="mode-btn" data-mode="lofi">Lo-fi</button>
+    <button class="mode-btn active" data-mode="lofi">Lo-fi</button>
+    <button class="mode-btn" data-mode="bumblebee">Movie Speak</button>
   </div>
 
   <div class="actions">
-    <button id="generate-btn">Speak</button>
-    <button id="lucky-btn">I'm Feeling Lucky</button>
+    <button id="generate-btn">Generate</button>
+    <button id="lucky-btn">Surprise me</button>
   </div>
 
   <div class="status" id="status"></div>
 
+  <div class="stage-tracker" id="stage-tracker">
+    <div class="stages" id="stages"></div>
+  </div>
+
   <div class="pipeline-log" id="pipeline-log"></div>
+
+  <div class="arc" id="arc">
+    <div class="arc-label">Composition arc</div>
+    <div class="arc-bar" id="arc-bar"></div>
+  </div>
 
   <div class="candidates" id="candidates"></div>
 
@@ -660,7 +836,7 @@ body::before{
   <div class="timeline" id="timeline">
     <div class="timeline-label">Assembly timeline</div>
     <div class="timeline-segments" id="timeline-segments"></div>
-    <div class="timeline-legend">
+    <div class="timeline-legend" id="timeline-legend">
       <div class="legend-item"><div class="legend-dot exact"></div>exact BM25</div>
       <div class="legend-item"><div class="legend-dot fuzzy"></div>fuzzy BM25</div>
       <div class="legend-item"><div class="legend-dot semantic"></div>semantic</div>
@@ -676,31 +852,49 @@ body::before{
 </div>
 
 <script>
-let currentMode = 'bumblebee';
+let currentMode = 'lofi';
 const input = document.getElementById('message-input');
 const suggestionsEl = document.getElementById('suggestions');
-const coverageEl = document.getElementById('coverage');
 const generateBtn = document.getElementById('generate-btn');
+const luckyBtn = document.getElementById('lucky-btn');
 const statusEl = document.getElementById('status');
 const playerEl = document.getElementById('player');
 const audioEl = document.getElementById('audio');
 const timelineEl = document.getElementById('timeline');
 const segmentsEl = document.getElementById('timeline-segments');
+const timelineLegend = document.getElementById('timeline-legend');
 const transcriptionEl = document.getElementById('transcription');
 const moodEl = document.getElementById('mood');
 const candidatesEl = document.getElementById('candidates');
 const logEl = document.getElementById('pipeline-log');
 const metaClips = document.getElementById('meta-clips');
 const metaDuration = document.getElementById('meta-duration');
+const presetsEl = document.getElementById('presets');
+const stageTracker = document.getElementById('stage-tracker');
+const stagesEl = document.getElementById('stages');
+const arcEl = document.getElementById('arc');
+const arcBar = document.getElementById('arc-bar');
 
-// Frequency band decoration
-const freqBand = document.getElementById('freq-band');
-for (let i = 0; i < 32; i++) {
-  const bar = document.createElement('div');
-  bar.className = 'freq-bar';
-  bar.style.animationDelay = `${Math.random() * 1.5}s`;
-  bar.style.animationDuration = `${0.8 + Math.random() * 1.2}s`;
-  freqBand.appendChild(bar);
+function updateStage(data) {
+  // Initialize stage tracker on first event
+  if (!stageTracker.classList.contains('visible')) {
+    stagesEl.innerHTML = '';
+    for (let i = 1; i <= data.total; i++) {
+      stagesEl.innerHTML += `<div class="stage" id="stage-${i}"><div class="stage-num">Step ${i}</div><div class="stage-name"></div></div>`;
+    }
+    stageTracker.classList.add('visible');
+  }
+  const el = document.getElementById(`stage-${data.step}`);
+  if (!el) return;
+  el.querySelector('.stage-name').textContent = data.name;
+  // Remove active from all, apply new status
+  stagesEl.querySelectorAll('.stage').forEach(s => s.classList.remove('active'));
+  el.classList.remove('active', 'done', 'skipped');
+  el.classList.add(data.status);
+  // If active, also set status text
+  if (data.status === 'active') {
+    statusEl.textContent = data.name + '...';
+  }
 }
 
 // Debounce helper
@@ -709,112 +903,47 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
-// Fetch suggestions
-let activeSuggestion = -1;
-
-async function fetchSuggestions(q) {
-  try {
-    const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    renderSuggestions(data.suggestions || []);
-  } catch { renderSuggestions([]); }
-}
-
-function renderSuggestions(items) {
-  if (!items.length) {
-    suggestionsEl.classList.remove('visible');
-    return;
-  }
-  activeSuggestion = -1;
-  suggestionsEl.innerHTML = items.map((s, i) =>
-    `<div class="suggestion" data-index="${i}" data-text="${s}">${s}</div>`
-  ).join('');
-  suggestionsEl.classList.add('visible');
-
-  suggestionsEl.querySelectorAll('.suggestion').forEach(el => {
-    el.addEventListener('mousedown', e => {
-      e.preventDefault();
-      applySuggestion(el.dataset.text);
-    });
-  });
-}
-
-function applySuggestion(text) {
-  const val = input.value.trim();
-  input.value = val + (val ? ' ' : '') + text + ' ';
-  input.focus();
-  suggestionsEl.classList.remove('visible');
-  debouncedCoverage();
-}
-
-// Keyboard navigation for suggestions
+// Keyboard: Enter triggers generate
 input.addEventListener('keydown', e => {
-  const items = suggestionsEl.querySelectorAll('.suggestion');
-  if (!items.length || !suggestionsEl.classList.contains('visible')) {
-    if (e.key === 'Enter') { e.preventDefault(); doGenerate(); }
-    return;
-  }
-
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    activeSuggestion = Math.min(activeSuggestion + 1, items.length - 1);
-    items.forEach((el, i) => el.classList.toggle('active', i === activeSuggestion));
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    activeSuggestion = Math.max(activeSuggestion - 1, -1);
-    items.forEach((el, i) => el.classList.toggle('active', i === activeSuggestion));
-  } else if (e.key === 'Enter') {
-    e.preventDefault();
-    if (activeSuggestion >= 0) {
-      applySuggestion(items[activeSuggestion].dataset.text);
-    } else {
-      suggestionsEl.classList.remove('visible');
-      doGenerate();
-    }
-  } else if (e.key === 'Escape') {
-    suggestionsEl.classList.remove('visible');
-  }
+  if (e.key === 'Enter') { e.preventDefault(); doGenerate(); }
 });
 
-// Fetch coverage
-async function fetchCoverage(q) {
-  coverageEl.innerHTML = '';
-}
-
-const debouncedSuggest = debounce(q => fetchSuggestions(q), 200);
-const debouncedCoverage = debounce(() => fetchCoverage(input.value), 1200);
-
-input.addEventListener('input', () => {
-  suggestionsEl.classList.remove('visible');
-  debouncedCoverage();
-});
-
-input.addEventListener('focus', () => {});
-
-input.addEventListener('blur', () => {
-  setTimeout(() => suggestionsEl.classList.remove('visible'), 150);
+// Vibe presets
+presetsEl.querySelectorAll('.preset').forEach(btn => {
+  btn.addEventListener('click', () => {
+    input.value = btn.dataset.vibe;
+    doGenerate();
+  });
 });
 
 // Generate
 async function doGenerate(modeOverride) {
   const mode = modeOverride || currentMode;
   const message = input.value.trim();
-  if (!message && mode !== 'lucky') return;
+  // In lofi mode, empty input triggers lucky (random evocative clip)
+  if (!message && mode !== 'lucky' && mode !== 'lofi') return;
 
   generateBtn.disabled = true;
   generateBtn.classList.add('loading');
   generateBtn.textContent = '';
   luckyBtn.disabled = true;
-  statusEl.textContent = 'Searching movie clips...';
+  statusEl.textContent = mode === 'lofi' || mode === 'lucky' ? 'Finding the perfect vibe...' : 'Searching movie clips...';
   statusEl.className = 'status';
   playerEl.classList.remove('visible');
   timelineEl.classList.remove('visible');
+  stageTracker.classList.remove('visible');
+  arcEl.classList.remove('visible');
 
-  // Show log + candidates areas immediately with fixed heights to prevent layout shift
-  logEl.innerHTML = `<div class="pipeline-log-label">Pipeline log</div><pre id="log-pre"></pre>`;
+  // Show log + candidates areas
+  logEl.innerHTML = `<div class="pipeline-log-label">Generation log</div><pre id="log-pre"></pre>`;
   logEl.classList.add('visible');
-  candidatesEl.innerHTML = `<div class="candidates-label">Scanning candidates...</div><div class="candidates-list"></div>`;
-  candidatesEl.classList.add('visible');
+  // Only show candidates list for Movie Speak (useful to see Claude's picks)
+  if (mode === 'bumblebee') {
+    candidatesEl.innerHTML = `<div class="candidates-label">Scanning candidates...</div><div class="candidates-list"></div>`;
+    candidatesEl.classList.add('visible');
+  } else {
+    candidatesEl.classList.remove('visible');
+  }
   const logPre = document.getElementById('log-pre');
 
   try {
@@ -842,13 +971,29 @@ async function doGenerate(modeOverride) {
         const payload = JSON.parse(line.slice(6));
 
         if (payload.type === 'log') {
-          // Check for early candidates payload
+          if (payload.text.startsWith('__STAGE__')) {
+            try { updateStage(JSON.parse(payload.text.slice(9))); } catch {}
+            continue;
+          }
+          if (payload.text.startsWith('__ARC__')) {
+            try {
+              const sections = JSON.parse(payload.text.slice(7));
+              const totalMs = sections.reduce((s, x) => s + x.duration_ms, 0);
+              arcBar.innerHTML = sections.map(s => {
+                const pct = (s.duration_ms / totalMs * 100).toFixed(1);
+                const cls = s.dialogue ? 'arc-section dialogue' : 'arc-section';
+                return `<div class="${cls}" style="flex:${pct}"><div class="arc-section-name">${s.dialogue ? '\u266b ' : ''}${s.name}</div><div class="arc-section-dur">${(s.duration_ms/1000).toFixed(0)}s</div></div>`;
+              }).join('');
+              arcEl.classList.add('visible');
+            } catch {}
+            continue;
+          }
           if (payload.text.startsWith('__CANDIDATES__')) {
             try {
               const cands = JSON.parse(payload.text.slice(14));
               const label = candidatesEl.querySelector('.candidates-label');
               const list = candidatesEl.querySelector('.candidates-list');
-              if (label) label.textContent = `${cands.length} candidates scanned`;
+              if (label) label.textContent = `${cands.length} clips found`;
               if (list) list.innerHTML = cands.map((c, i) =>
                 `<div class="candidate-item">${i+1}. "${c.transcript}"</div>`
               ).join('');
@@ -859,8 +1004,7 @@ async function doGenerate(modeOverride) {
           logPre.scrollTop = logPre.scrollHeight;
           statusEl.textContent = payload.text;
 
-          // Highlight picked clips in candidates as they appear in the log
-          if (payload.text.startsWith('✓ "')) {
+          if (payload.text.startsWith('\u2713 "')) {
             const picked = payload.text.slice(3, payload.text.lastIndexOf('"'));
             candidatesEl.querySelectorAll('.candidate-item').forEach(el => {
               const text = el.textContent.replace(/^\d+\.\s*"?/, '').replace(/"$/, '');
@@ -889,7 +1033,14 @@ async function doGenerate(modeOverride) {
     } else {
       moodEl.classList.remove('visible');
     }
-    metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
+
+    // Meta: show mood for lofi, clip count for bumblebee
+    const isLofi = data.mood && data.timeline && data.timeline[0] && data.timeline[0].source === 'lofi';
+    if (isLofi) {
+      metaClips.textContent = '';
+    } else {
+      metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
+    }
     metaDuration.textContent = `${(data.duration_ms / 1000).toFixed(1)}s`;
     playerEl.classList.add('visible');
     playerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -897,13 +1048,31 @@ async function doGenerate(modeOverride) {
 
     // Timeline
     const totalMs = data.duration_ms || 1;
-    segmentsEl.innerHTML = data.timeline.map(t => {
-      const pct = ((t.end_ms - t.start_ms) / totalMs * 100).toFixed(1);
-      return `<div class="segment ${t.source}" style="flex:${pct}" title="${t.phrase} → ${t.transcript} [${t.source}]">${t.phrase}</div>`;
-    }).join('');
+    if (isLofi && data.dialogue_start_ms != null) {
+      // Lo-fi: show dialogue placement within the track
+      const dStart = data.dialogue_start_ms;
+      const dDur = data.dialogue_duration_ms || 3000;
+      const beforePct = (dStart / totalMs * 100).toFixed(1);
+      const dialoguePct = (dDur / totalMs * 100).toFixed(1);
+      const afterPct = Math.max(0, 100 - parseFloat(beforePct) - parseFloat(dialoguePct)).toFixed(1);
+      segmentsEl.innerHTML =
+        `<div class="segment" style="flex:${beforePct};background:var(--surface);border-bottom:2px solid var(--border-light);color:var(--text-dim)" title="Music">music</div>` +
+        `<div class="segment lofi" style="flex:${dialoguePct}" title="Dialogue at ${(dStart/1000).toFixed(1)}s">\u266b dialogue</div>` +
+        `<div class="segment" style="flex:${afterPct};background:var(--surface);border-bottom:2px solid var(--border-light);color:var(--text-dim)" title="Music">music</div>`;
+      document.querySelector('.timeline-label').textContent = 'Dialogue placement';
+      timelineLegend.style.display = 'none';
+    } else {
+      // Movie Speak: show segment sources
+      segmentsEl.innerHTML = data.timeline.map(t => {
+        const pct = ((t.end_ms - t.start_ms) / totalMs * 100).toFixed(1);
+        return `<div class="segment ${t.source}" style="flex:${pct}" title="${t.phrase} \u2192 ${t.transcript} [${t.source}]">${t.phrase}</div>`;
+      }).join('');
+      document.querySelector('.timeline-label').textContent = 'Assembly timeline';
+      timelineLegend.style.display = '';
+    }
     timelineEl.classList.add('visible');
 
-    // Highlight picked candidates in the already-displayed list
+    // Highlight picked candidates
     if (data.timeline) {
       const pickedTranscripts = new Set(data.timeline.map(t => t.transcript));
       candidatesEl.querySelectorAll('.candidate-item').forEach(el => {
@@ -912,7 +1081,6 @@ async function doGenerate(modeOverride) {
       });
     }
 
-    metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
     statusEl.textContent = '';
     statusEl.className = 'status';
   } catch (err) {
@@ -921,22 +1089,23 @@ async function doGenerate(modeOverride) {
   } finally {
     generateBtn.disabled = false;
     generateBtn.classList.remove('loading');
-    generateBtn.textContent = currentMode === 'lofi' ? 'Sing' : 'Speak';
+    generateBtn.textContent = currentMode === 'lofi' ? 'Generate' : 'Speak';
     luckyBtn.disabled = false;
   }
 }
 
 generateBtn.addEventListener('click', () => doGenerate());
 
-const luckyBtn = document.getElementById('lucky-btn');
 luckyBtn.addEventListener('click', () => {
-  // Lucky always uses lo-fi mode
   doGenerate('lucky');
 });
 
-// Show/hide lucky button based on mode (only visible in lo-fi)
+// Show/hide lofi controls
 function updateLofiControls() {
-  luckyBtn.style.display = currentMode === 'lofi' ? '' : 'none';
+  const isLofi = currentMode === 'lofi';
+  luckyBtn.style.display = isLofi ? '' : 'none';
+  presetsEl.style.display = isLofi ? '' : 'none';
+  input.placeholder = isLofi ? 'describe a vibe...' : 'type a message...';
 }
 updateLofiControls();
 
@@ -946,10 +1115,8 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentMode = btn.dataset.mode;
-    generateBtn.textContent = currentMode === 'lofi' ? 'Sing' : 'Speak';
+    generateBtn.textContent = currentMode === 'lofi' ? 'Generate' : 'Speak';
     suggestionsEl.classList.remove('visible');
-    coverageEl.innerHTML = '';
-    if (input.value.trim()) debouncedCoverage();
     updateLofiControls();
   });
 });

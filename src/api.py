@@ -34,7 +34,7 @@ def generate(body: dict):
 
     message = body.get("message", "").strip()
     mode = body.get("mode", "bumblebee")
-    if not message and mode not in ("lucky",):
+    if not message and mode not in ("lucky", "lofi"):
         return JSONResponse({"error": "empty message"}, status_code=400)
 
     def run():
@@ -55,9 +55,10 @@ def generate(body: dict):
         def worker():
             try:
                 if mode == "lofi" or mode == "lucky":
+                    is_lucky = (mode == "lucky") or (mode == "lofi" and not message)
                     lofi_audio, lofi_meta = generate_lofi(
-                        message=message if mode == "lofi" else None,
-                        lucky=(mode == "lucky"),
+                        message=message if (mode == "lofi" and message) else None,
+                        lucky=is_lucky,
                     )
                     if lofi_audio is None:
                         log_q.put(("error", "Failed to generate lo-fi track"))
@@ -77,6 +78,8 @@ def generate(body: dict):
                         "transcription": lofi_meta.get("clip_transcript", ""),
                         "candidates": [],
                         "mood": lofi_meta.get("mood_prompt", ""),
+                        "dialogue_start_ms": lofi_meta.get("dialogue_start_ms"),
+                        "dialogue_duration_ms": lofi_meta.get("dialogue_duration_ms"),
                     }))
                     return
 

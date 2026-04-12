@@ -286,7 +286,7 @@ Output ONLY a JSON array of clip numbers in the order they should play.""",
     return clips if clips else None
 
 
-def decompose_and_match_semantic(message: str, full_clips: bool = False) -> list[dict]:
+def decompose_and_match_semantic(message: str, full_clips: bool = False, lofi: bool = False) -> list[dict]:
     """Search first, then GPT picks the best clips from real candidates."""
 
     client = anthropic.Anthropic(api_key=os.environ.get("CLAUDE_API_KEY"))
@@ -317,8 +317,26 @@ def decompose_and_match_semantic(message: str, full_clips: bool = False) -> list
         for i, c in enumerate(candidates)
     )
 
-    pick_text = _llm(client,
-        system="""You are selecting movie clips for a Bumblebee-style voice that speaks through radio/movie clips.
+    if lofi:
+        pick_system = """You are selecting a movie dialogue sample to layer over a lo-fi hip hop track.
+
+The user described a MOOD or VIBE. Pick 1 clip that would sound evocative and atmospheric as a spoken sample over chill lo-fi music. The clip should MATCH THE MOOD -- it should feel like it belongs in that emotional space.
+
+What makes a great lo-fi dialogue sample:
+- Emotional resonance with the described mood
+- Poetic, reflective, or introspective phrasing
+- Something that sounds like a memory surfacing
+- Lines about feelings, moments, places, relationships, time passing
+
+What to AVOID:
+- Violent, aggressive, or jarring content (unless the mood calls for it)
+- Generic filler dialogue with no emotional weight
+- Comedy punchlines or joke setups
+- Clips that clash with the mood (e.g. "kill him" for "rainy afternoon")
+
+Pick exactly 1 clip. Output ONLY a JSON array with one number, e.g. [3]"""
+    else:
+        pick_system = """You are selecting movie clips for a Bumblebee-style voice that speaks through radio/movie clips.
 
 Given a message and a list of available movie clip transcripts, pick 1-3 clips that BEST convey the intended meaning/emotion. The clips will be played in sequence.
 
@@ -338,8 +356,11 @@ Rules:
 - AVOID clips that negate the message ("not afraid" ≠ "we are afraid")
 - You MUST pick at least 1. There is ALWAYS a best option. Never return [].
 - Avoid vulgar clips unless the original message is also vulgar.
-Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]""",
-        user=f'Message: "{message}"\n\nAvailable clips:\n{candidate_list}',
+Output ONLY a JSON array of clip numbers, e.g. [3] or [5, 12]"""
+
+    pick_text = _llm(client,
+        system=pick_system,
+        user=f'{"Mood/vibe" if lofi else "Message"}: "{message}"\n\nAvailable clips:\n{candidate_list}',
     )
     picks = _extract_json(pick_text)
     print(f"  \033[32m\u2713\033[0m picked {len(picks)} clip(s) ({time.time()-t0:.1f}s)\n")

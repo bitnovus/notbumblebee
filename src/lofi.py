@@ -78,9 +78,26 @@ def _generate_music(mood_text: str, dialogue_ms: int) -> tuple[AudioSegment, int
     client = ElevenLabs()
     claude = anthropic.Anthropic(api_key=os.environ.get("CLAUDE_API_KEY"))
 
-    # Step 1: ElevenLabs generates a composition plan with musical arc (free)
+    # Step 1: Claude picks a lo-fi subgenre based on the dialogue
+    subgenre = _llm(claude,
+        system="""Match this dialogue to the lo-fi style it belongs in. Output ONLY the style line, nothing else. Don't default to the first one -- really consider which fits.
+
+- "lo-fi hip hop, dusty boom-bap drums, jazz samples, vinyl crackle" → street-smart, gritty, casually confident
+- "chillhop, modern electronic lo-fi, structured beats, smooth synths" → optimistic, forward-looking, lighthearted
+- "ambient lo-fi, dreamlike pads, evolving textures, ethereal atmosphere" → philosophical, existential, otherworldly, surreal
+- "jazzhop, live jazz instruments, complex chords, improvisational feel" → witty, sophisticated, intellectual
+- "lo-fi soul, warm R&B chords, mellow bassline, soulful keys" → love, heartbreak, longing, deep emotion
+- "lo-fi house, warm analog synths, steady four-on-the-floor groove, tape saturation" → playful, energetic, upbeat
+- "acoustic lo-fi, gentle fingerpicked guitar, soft piano, warm analog recording" → tender, intimate, quiet confession
+- "vaporwave lo-fi, warped samples, dreamy detuned synths, nostalgic 80s haze" → surreal, ironic, retro-futuristic, absurd
+- "lo-fi japan, east asian instruments, pentatonic melodies, zen atmosphere" → contemplative, serene, nature, stillness""",
+        user=f"Dialogue: \"{mood_text}\"",
+    ).strip().strip('"')
+    print(f"  \033[32m\u2713\033[0m Subgenre: {subgenre}")
+
+    # ElevenLabs generates a composition plan with musical arc (free)
     base_plan = client.music.composition_plan.create(
-        prompt=f"lo-fi hip hop instrumental, chill, {mood_text}",
+        prompt=f"{subgenre}, {mood_text}",
         music_length_ms=90000,
     )
     mood_desc = ", ".join(base_plan.positive_global_styles)
@@ -103,24 +120,27 @@ def _generate_music(mood_text: str, dialogue_ms: int) -> tuple[AudioSegment, int
     # Step 2: Claude edits the plan
     dialogue_section_ms = max(3000, dialogue_ms + 4000)
     edited_json = _llm(claude,
-        system=f"""You are editing a music composition plan for an ElevenLabs lo-fi hip hop track.
-The track will have real movie dialogue overlaid on it. Edit the plan so the music has a natural arc WITH a quiet "dialogue window" where the movie dialogue will be placed.
+        system=f"""Edit this lo-fi composition plan. The track will have movie dialogue overlaid at a quiet moment early on.
 
-MUSICAL QUALITY RULES:
-- positive_global_styles MUST include a specific key (e.g. "D minor", "F major", "A minor") and BPM (e.g. "75 BPM", "85 BPM" -- lo-fi is typically 60-90 BPM). This prevents dissonant chord clashes.
-- Use DESCRIPTIVE style tags, not generic ones. Good: "warm rhodes piano with jazzy 7th chords", "mellow fingerpicked acoustic guitar", "dusty boom-bap drum loop with brushed snare". Bad: "piano", "guitar", "drums".
-- Use negative_local_styles liberally to prevent unwanted sounds in each section.
+Vibe: lo-fi that GOES somewhere. Starts with just atmosphere and a movie quote hanging in the air, then the beat fades in, grooves, peaks, and dissolves. Not flat. A journey. Lean into the subgenre the plan already suggests -- if it's jazzhop, make it jazzy; if it's ambient, make it dreamy; if it's lo-fi house, give it a groove.
 
-STRUCTURE RULES:
-- Any vocal sample / spoken word / whisper sections should be MOVED to the intro (before the dialogue window). They must NOT overlap with or appear after the dialogue window.
-- INSERT exactly one section called "dialogue window" with duration_ms={dialogue_section_ms}. Place it EARLY -- first or second section (after a short 3-5s atmospheric intro at most).
-- The dialogue window must have positive_local_styles: ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"] and negative_local_styles: ["drums", "bass", "busy", "loud", "vocals", "spoken word"]
-- Arc: short atmospheric intro → dialogue window (sparse) → beat builds with more energy → development → outro winds down. The bulk of the musical journey happens AFTER the dialogue.
-- Choose total duration between 60000ms and 120000ms (1-2 min). Melancholic = longer, upbeat = shorter. Each section minimum 3000ms.
-- Add "instrumental" to positive_global_styles, add "singing", "vocals", "spoken word" to negative_global_styles.
-- Keep all lines arrays empty (no lyrics).
+Global styles should include: a key, BPM (60-90), a specific chord progression, and "instrumental". Negative globals must include "singing", "vocals", "spoken word". Be descriptive -- "warm rhodes with jazzy 7th chords" not just "piano".
 
-Output ONLY valid JSON (no markdown, no explanation):
+Pick a chord progression that matches the mood. Use extended jazz voicings (9ths, 11ths, 13ths, diminished, augmented -- not just basic 7ths):
+- Warm/cozy: "Cmaj9 - Fmaj13 progression" (I-IV, like a musical hug)
+- Nostalgic: "Cmaj7 - Am7 - Dm7 - G7#5 progression" (I-vi-ii-V jazz turnaround)
+- Melancholic: "Cmin9 - Fmin11 - Dm7b5 - G7#5 progression" (i-iv-ii°-V, bittersweet)
+- Chill: "Cmin9 - Bbmaj7 progression" (i-bVII, simple but jazzy)
+- Dark/moody: "Dmin11 - Ebmin11 progression" (chromatic parallel movement)
+- Soulful: "Ebmaj9 - Abmaj13 progression" (bright major extensions)
+- Sophisticated: "Gmaj7 - F#min7 - Am7b5 progression" (half-diminished borrowed chord)
+Transpose to whatever key fits. Include the actual chord names in the style tag, not just "jazzy chords".
+
+Insert one section called "dialogue window" (duration_ms={dialogue_section_ms}) early in the track (after a short 3-5s intro). It needs: positive ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"], negative ["drums", "bass", "loud", "vocals"]. Remove any vocal/spoken word sections from the original plan.
+
+After the dialogue, the beat should BUILD. Add instruments one by one -- drums enter, then bass, then melody. Hit a peak. Then strip back and fade. 5-7 sections, each one different energy. Total 60-120 seconds. No lyrics.
+
+Output ONLY valid JSON:
 {{"positive_global_styles": [...], "negative_global_styles": [...], "sections": [{{"section_name": "...", "positive_local_styles": [...], "negative_local_styles": [...], "duration_ms": N}}, ...]}}""",
         user=f"Edit this plan:\n{plan_json}",
     )
@@ -168,10 +188,19 @@ Output ONLY valid JSON (no markdown, no explanation):
         elif s["section_name"].lower() == "dialogue window":
             found_dialogue = True
 
-    # Log the arc
+    # Log the arc and emit structured event for frontend
+    arc_sections = []
     for s in final_sections:
-        tag = " << dialogue" if s.section_name.lower() == "dialogue window" else ""
+        is_dialogue = s.section_name.lower() == "dialogue window"
+        tag = " << dialogue" if is_dialogue else ""
         print(f"    {s.section_name}: {s.duration_ms/1000:.0f}s [{', '.join(s.positive_local_styles[:3])}]{tag}")
+        arc_sections.append({
+            "name": s.section_name,
+            "duration_ms": s.duration_ms,
+            "styles": list(s.positive_local_styles[:3]),
+            "dialogue": is_dialogue,
+        })
+    print(f"__ARC__{json.dumps(arc_sections)}")
 
     plan = MusicPrompt(
         positive_global_styles=edited.get("positive_global_styles", list(base_plan.positive_global_styles)),
@@ -192,27 +221,36 @@ Output ONLY valid JSON (no markdown, no explanation):
     audio = AudioSegment.from_mp3(tmp_path)
     Path(tmp_path).unlink()
 
-    # Step 4: Detect actual dialogue window by finding the quietest region
-    # The composition plan created a sparse section -- find it by volume analysis
-    actual_start = _find_quiet_window(audio, dialogue_ms)
-    print(f"    Detected quiet window at {actual_start/1000:.1f}s (planned {dialogue_start/1000:.1f}s)")
+    # Step 4: Extract BPM from the plan for beat-snapping
+    import re as _re
+    bpm = 80  # default lo-fi BPM
+    for style in edited.get("positive_global_styles", []):
+        m = _re.search(r'(\d+)\s*BPM', style, _re.IGNORECASE)
+        if m:
+            bpm = int(m.group(1))
+            break
+
+    # Step 5: Detect actual dialogue window and snap to nearest bar
+    actual_start = _find_quiet_window(audio, dialogue_ms, bpm)
+    bar_ms = (60 / bpm) * 4 * 1000
+    print(f"    {bpm} BPM, bar={bar_ms:.0f}ms, dialogue at {actual_start/1000:.1f}s (planned {dialogue_start/1000:.1f}s)")
 
     return audio, actual_start, mood_desc
 
 
-def _find_quiet_window(audio: AudioSegment, window_ms: int) -> int:
-    """Find the quietest region in the audio that fits the dialogue.
+def _find_quiet_window(audio: AudioSegment, window_ms: int, bpm: int = 80) -> int:
+    """Find the quietest region in the audio that fits the dialogue, snapped to a bar boundary.
 
-    Scans the audio in 500ms steps, measuring average dBFS over a window.
-    Returns the start offset (ms) of the quietest window.
+    Scans the audio in 500ms steps, finds the quietest window between 5-30s,
+    then snaps to the nearest downbeat (bar start) based on BPM.
     """
     step = 500
     best_start = 0
     best_loudness = 0  # dBFS is negative, so 0 is loudest
 
-    # Skip first 2s and last 3s (fade in/out regions)
-    scan_start = 2000
-    scan_end = max(scan_start + window_ms, len(audio) - 3000 - window_ms)
+    # Scan between 5-30s -- give the intro time to breathe, but keep dialogue early
+    scan_start = 5000
+    scan_end = min(30000, max(scan_start + window_ms, len(audio) - 3000 - window_ms))
 
     for pos in range(scan_start, scan_end, step):
         chunk = audio[pos:pos + window_ms]
@@ -223,7 +261,15 @@ def _find_quiet_window(audio: AudioSegment, window_ms: int) -> int:
             best_loudness = loudness
             best_start = pos
 
-    return best_start
+    # Snap to nearest bar boundary (downbeat)
+    bar_ms = (60 / bpm) * 4 * 1000  # ms per bar in 4/4 time
+    bar_number = round(best_start / bar_ms)
+    snapped = int(bar_number * bar_ms)
+
+    # Clamp within scan range
+    snapped = max(scan_start, min(snapped, scan_end))
+
+    return snapped
 
 
 def _lofi_process_dialogue(dialogue: AudioSegment) -> AudioSegment:
@@ -302,27 +348,30 @@ def generate_lofi(message: str | None = None, lucky: bool = False) -> tuple[Audi
     Returns (audio, metadata).
     """
     if lucky:
-        # Lucky mode: random clip + generated music
+        print('__STAGE__{"step":1,"total":4,"name":"Finding dialogue","status":"active"}')
         print("  \033[36mFeeling lucky... picking random clip\033[0m")
         clip = _get_random_clip()
         print(f"  \033[32m\u2713\033[0m \"{clip['transcript']}\"")
         dialogue_audio = load_clip(clip["id"], clip.get("words", []))
         dialogue_transcript = clip["transcript"]
+        print('__STAGE__{"step":1,"total":4,"name":"Finding dialogue","status":"done"}')
+        print('__STAGE__{"step":2,"total":4,"name":"Picking dialogue","status":"skipped"}')
     else:
-        # Sing mode: run Movie Speak pipeline to assemble clips first
-        print("  \033[36mRunning Movie Speak pipeline...\033[0m")
-        clips = decompose_and_match_semantic(message, full_clips=True)
+        print('__STAGE__{"step":1,"total":4,"name":"Searching clips","status":"active"}')
+        clips = decompose_and_match_semantic(message, full_clips=True, lofi=True)
         if not clips:
             return None, {"error": "No clips found"}
+        print('__STAGE__{"step":1,"total":4,"name":"Searching clips","status":"done"}')
 
-        print("  \033[36mAssembling dialogue...\033[0m")
+        print('__STAGE__{"step":2,"total":4,"name":"Picking dialogue","status":"active"}')
         t0 = time.time()
         dialogue_audio, timeline = assemble(clips, transitions=False, crossfade_ms=0)
         dialogue_transcript = " / ".join(c["transcript"] for c in clips if c.get("transcript"))
         print(f"  \033[32m\u2713\033[0m {len(dialogue_audio)}ms assembled ({time.time()-t0:.1f}s)")
+        print('__STAGE__{"step":2,"total":4,"name":"Picking dialogue","status":"done"}')
 
     # Generate lo-fi music via ElevenLabs (composition plan + compose)
-    print("  \033[36mGenerating lo-fi beat (ElevenLabs Music API)...\033[0m")
+    print('__STAGE__{"step":3,"total":4,"name":"Composing music","status":"active"}')
     t0 = time.time()
     mood_text = f"{dialogue_transcript}"
     if message:
@@ -331,17 +380,23 @@ def generate_lofi(message: str | None = None, lucky: bool = False) -> tuple[Audi
     print(f"  \033[32m\u2713\033[0m {mood_desc}")
     print(f"  \033[32m\u2713\033[0m {len(music)}ms generated, dialogue at {dialogue_start}ms ({time.time()-t0:.1f}s)")
 
+    print('__STAGE__{"step":3,"total":4,"name":"Composing music","status":"done"}')
+
     # Mix dialogue into lo-fi track
+    print('__STAGE__{"step":4,"total":4,"name":"Mixing track","status":"active"}')
     print("  \033[36mMixing lo-fi track...\033[0m")
     t0 = time.time()
     mixed = _lofi_mix(music, dialogue_audio, dialogue_start)
     print(f"  \033[32m\u2713\033[0m {len(mixed)}ms mixed ({time.time()-t0:.1f}s)")
+    print('__STAGE__{"step":4,"total":4,"name":"Mixing track","status":"done"}')
 
     metadata = {
         "clip_transcript": dialogue_transcript,
         "mood_prompt": mood_desc,
         "music_duration_ms": len(music),
         "total_duration_ms": len(mixed),
+        "dialogue_start_ms": dialogue_start,
+        "dialogue_duration_ms": len(dialogue_audio),
     }
 
     return mixed, metadata
