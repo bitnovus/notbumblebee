@@ -416,6 +416,16 @@ body::before{
   opacity:0.4;
 }
 
+.player-mood{
+  margin-top:8px;
+  font-size:0.7rem;
+  color:var(--text-dim);
+  font-style:italic;
+  display:none;
+}
+
+.player-mood.visible{display:block}
+
 .player-meta{
   display:flex;
   justify-content:space-between;
@@ -624,7 +634,6 @@ body::before{
   <div class="mode-toggle">
     <button class="mode-btn active" data-mode="bumblebee">Movie Speak</button>
     <button class="mode-btn" data-mode="lofi">Lo-fi</button>
-    <button class="mode-btn" data-mode="literal">Literal</button>
   </div>
 
   <div class="actions">
@@ -641,6 +650,7 @@ body::before{
   <div class="player" id="player">
     <audio id="audio" controls></audio>
     <div class="player-transcription" id="transcription"></div>
+    <div class="player-mood" id="mood"></div>
     <div class="player-meta">
       <span id="meta-clips"></span>
       <span id="meta-duration"></span>
@@ -677,6 +687,7 @@ const audioEl = document.getElementById('audio');
 const timelineEl = document.getElementById('timeline');
 const segmentsEl = document.getElementById('timeline-segments');
 const transcriptionEl = document.getElementById('transcription');
+const moodEl = document.getElementById('mood');
 const candidatesEl = document.getElementById('candidates');
 const logEl = document.getElementById('pipeline-log');
 const metaClips = document.getElementById('meta-clips');
@@ -767,46 +778,18 @@ input.addEventListener('keydown', e => {
 
 // Fetch coverage
 async function fetchCoverage(q) {
-  if (!q.trim()) { coverageEl.innerHTML = ''; return; }
-  if (currentMode === 'bumblebee') {
-    coverageEl.innerHTML = '<span class="cov-word unknown" style="font-style:italic">semantic matching — type and hit Speak</span>';
-    return;
-  }
-  try {
-    const res = await fetch(`/api/coverage?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    // Group words by phrase
-    const words = data.words || [];
-    let html = '';
-    let i = 0;
-    while (i < words.length) {
-      const phrase = words[i].phrase;
-      const cls = words[i].has_clip ? 'clip' : 'tts';
-      let phraseWords = [];
-      while (i < words.length && words[i].phrase === phrase) {
-        phraseWords.push(words[i].word);
-        i++;
-      }
-      html += `<span class="cov-word ${cls}">${phraseWords.join(' ')}</span>`;
-    }
-    coverageEl.innerHTML = html;
-  } catch { /* ignore */ }
+  coverageEl.innerHTML = '';
 }
 
 const debouncedSuggest = debounce(q => fetchSuggestions(q), 200);
 const debouncedCoverage = debounce(() => fetchCoverage(input.value), 1200);
 
 input.addEventListener('input', () => {
-  if (currentMode === 'literal') debouncedSuggest(input.value);
-  else suggestionsEl.classList.remove('visible');
+  suggestionsEl.classList.remove('visible');
   debouncedCoverage();
 });
 
-input.addEventListener('focus', () => {
-  if (currentMode !== 'literal') return;
-  if (input.value.trim()) debouncedSuggest(input.value);
-  else fetchSuggestions('');
-});
+input.addEventListener('focus', () => {});
 
 input.addEventListener('blur', () => {
   setTimeout(() => suggestionsEl.classList.remove('visible'), 150);
@@ -900,6 +883,12 @@ async function doGenerate(modeOverride) {
     // Audio + transcription
     audioEl.src = data.audio_url;
     transcriptionEl.textContent = data.transcription || '';
+    if (data.mood) {
+      moodEl.textContent = '\u266b ' + data.mood;
+      moodEl.classList.add('visible');
+    } else {
+      moodEl.classList.remove('visible');
+    }
     metaClips.textContent = `${data.clip_count}/${data.total_segments} from clips`;
     metaDuration.textContent = `${(data.duration_ms / 1000).toFixed(1)}s`;
     playerEl.classList.add('visible');
@@ -932,12 +921,12 @@ async function doGenerate(modeOverride) {
   } finally {
     generateBtn.disabled = false;
     generateBtn.classList.remove('loading');
-    generateBtn.textContent = 'Speak';
+    generateBtn.textContent = currentMode === 'lofi' ? 'Sing' : 'Speak';
     luckyBtn.disabled = false;
   }
 }
 
-generateBtn.addEventListener('click', doGenerate);
+generateBtn.addEventListener('click', () => doGenerate());
 
 const luckyBtn = document.getElementById('lucky-btn');
 luckyBtn.addEventListener('click', () => {
@@ -946,10 +935,10 @@ luckyBtn.addEventListener('click', () => {
 });
 
 // Show/hide lucky button based on mode (only visible in lo-fi)
-function updateLuckyVisibility() {
+function updateLofiControls() {
   luckyBtn.style.display = currentMode === 'lofi' ? '' : 'none';
 }
-updateLuckyVisibility();
+updateLofiControls();
 
 // Mode toggle
 document.querySelectorAll('.mode-btn').forEach(btn => {
@@ -957,10 +946,11 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentMode = btn.dataset.mode;
+    generateBtn.textContent = currentMode === 'lofi' ? 'Sing' : 'Speak';
     suggestionsEl.classList.remove('visible');
     coverageEl.innerHTML = '';
     if (input.value.trim()) debouncedCoverage();
-    updateLuckyVisibility();
+    updateLofiControls();
   });
 });
 

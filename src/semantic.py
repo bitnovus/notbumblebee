@@ -148,8 +148,11 @@ def _hybrid_search(query: str, ns, limit: int = 30):
     return [row_map[rid] for rid, _ in ranked]
 
 
-def _search_candidates(message: str, limit: int = 30, client=None) -> list[dict]:
-    """RAG-style search: decompose into concepts, search each, merge candidates."""
+def _search_candidates(message: str, limit: int = 30, client=None, full_clips: bool = False) -> list[dict]:
+    """RAG-style search: decompose into concepts, search each, merge candidates.
+
+    If full_clips=True, skip pause segmentation and return whole clips (better for lo-fi).
+    """
     ns = _get_namespace()
 
     # Step 1: Concept decomposition
@@ -195,29 +198,46 @@ def _search_candidates(message: str, limit: int = 30, client=None) -> list[dict]
         words_json = d.get("words_json", "[]")
         all_words = json.loads(words_json)
 
-        # Split clip into segments at natural pauses (>100ms gap) or sentence boundaries
-        segments = _split_at_pauses(all_words, pause_ms=100)
-        for seg_words in segments:
-            seg_text = " ".join(w["text"] for w in seg_words).strip()
-            if not seg_text or len(seg_words) < 2:
-                continue
-            # Volume check on this segment
+        if full_clips:
+            # Use the whole clip -- better for lo-fi atmospheric texture
+            seg_text = transcript
             try:
-                seg_audio = load_clip(clip_id, seg_words)
+                seg_audio = load_clip(clip_id, all_words)
                 if seg_audio.dBFS < -35:
                     continue
             except Exception:
                 continue
-            seg_key = seg_text.lower().strip()
-            if seg_key not in seen:
-                seen.add(seg_key)
-                candidates.append({
-                    "id": clip_id,
-                    "transcript": seg_text,
-                    "words": seg_words,
-                    "duration_ms": d.get("duration_ms", 0),
-                    "word_count": len(seg_words),
-                })
+            candidates.append({
+                "id": clip_id,
+                "transcript": seg_text,
+                "words": all_words,
+                "duration_ms": d.get("duration_ms", 0),
+                "word_count": len(all_words),
+            })
+        else:
+            # Split clip into segments at natural pauses (>100ms gap) or sentence boundaries
+            segments = _split_at_pauses(all_words, pause_ms=100)
+            for seg_words in segments:
+                seg_text = " ".join(w["text"] for w in seg_words).strip()
+                if not seg_text or len(seg_words) < 2:
+                    continue
+                # Volume check on this segment
+                try:
+                    seg_audio = load_clip(clip_id, seg_words)
+                    if seg_audio.dBFS < -35:
+                        continue
+                except Exception:
+                    continue
+                seg_key = seg_text.lower().strip()
+                if seg_key not in seen:
+                    seen.add(seg_key)
+                    candidates.append({
+                        "id": clip_id,
+                        "transcript": seg_text,
+                        "words": seg_words,
+                        "duration_ms": d.get("duration_ms", 0),
+                        "word_count": len(seg_words),
+                    })
 
     return candidates
 
@@ -266,7 +286,7 @@ Output ONLY a JSON array of clip numbers in the order they should play.""",
     return clips if clips else None
 
 
-def decompose_and_match_semantic(message: str) -> list[dict]:
+def decompose_and_match_semantic(message: str, full_clips: bool = False) -> list[dict]:
     """Search first, then GPT picks the best clips from real candidates."""
 
     client = anthropic.Anthropic(api_key=os.environ.get("CLAUDE_API_KEY"))
@@ -274,7 +294,7 @@ def decompose_and_match_semantic(message: str) -> list[dict]:
     # Step 1: Concept decomposition + hybrid search per concept
     print("  \033[36mDecomposing & scanning...\033[0m")
     t0 = time.time()
-    candidates = _search_candidates(message, limit=30, client=client)
+    candidates = _search_candidates(message, limit=30, client=client, full_clips=full_clips)
     print(f"  \033[32m\u2713\033[0m {len(candidates)} candidate clips ({time.time()-t0:.1f}s)\n")
 
     if not candidates:
