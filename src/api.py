@@ -64,7 +64,7 @@ def generate(body: dict):
                         log_q.put(("error", "Failed to generate lo-fi track"))
                         return
 
-                    name = hashlib.md5((message or "lucky").encode()).hexdigest()[:8]
+                    name = hashlib.md5(f"{message or 'lucky'}_{time.time()}".encode()).hexdigest()[:8]
                     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
                     mp3_path = OUTPUT_DIR / f"{name}_lofi.mp3"
                     lofi_audio.export(str(mp3_path), format="mp3")

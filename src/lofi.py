@@ -95,9 +95,17 @@ def _generate_music(mood_text: str, dialogue_ms: int) -> tuple[AudioSegment, int
     ).strip().strip('"')
     print(f"  \033[32m\u2713\033[0m Subgenre: {subgenre}")
 
+    # Claude generates a clean music-only mood description (no dialogue text)
+    # This avoids ElevenLabs content filter rejecting movie dialogue in the prompt
+    music_mood = _llm(claude,
+        system="Describe the MUSICAL MOOD for a lo-fi track in 10-15 words. No dialogue quotes, no movie references, no potentially offensive content. Just pure musical description: instruments, tempo feel, emotional tone. Output ONLY the description.",
+        user=f"Subgenre: {subgenre}\nContext: {mood_text}",
+    ).strip().strip('"')
+    print(f"  \033[32m\u2713\033[0m Mood: {music_mood}")
+
     # ElevenLabs generates a composition plan with musical arc (free)
     base_plan = client.music.composition_plan.create(
-        prompt=f"{subgenre}, {mood_text}",
+        prompt=f"{subgenre}, {music_mood}",
         music_length_ms=90000,
     )
     mood_desc = ", ".join(base_plan.positive_global_styles)
@@ -120,38 +128,68 @@ def _generate_music(mood_text: str, dialogue_ms: int) -> tuple[AudioSegment, int
     # Step 2: Claude edits the plan
     dialogue_section_ms = max(3000, dialogue_ms + 4000)
     edited_json = _llm(claude,
-        system=f"""Edit this lo-fi composition plan. The track will have movie dialogue overlaid at a quiet moment early on.
+        system=f"""Edit this lo-fi composition plan. Movie dialogue will be overlaid early in the track.
 
-Vibe: lo-fi that GOES somewhere. Starts with just atmosphere and a movie quote hanging in the air, then the beat fades in, grooves, peaks, and dissolves. Not flat. A journey. Lean into the subgenre the plan already suggests -- if it's jazzhop, make it jazzy; if it's ambient, make it dreamy; if it's lo-fi house, give it a groove.
+KEEP IT SHORT. Max 2-3 style tags per array. No sentences -- just tags like "warm rhodes", "dusty drums", "vinyl crackle".
 
-Global styles should include: a key, BPM (60-90), a specific chord progression, and "instrumental". Negative globals must include "singing", "vocals", "spoken word". Be descriptive -- "warm rhodes with jazzy 7th chords" not just "piano".
+Global styles: include key (e.g. "D minor"), BPM (60-90), chord progression (e.g. "Fmin9 - Bbmaj7 progression"), and "instrumental". Negative: "singing", "vocals", "spoken word".
 
-Pick a chord progression that matches the mood. Use extended jazz voicings (9ths, 11ths, 13ths, diminished, augmented -- not just basic 7ths):
-- Warm/cozy: "Cmaj9 - Fmaj13 progression" (I-IV, like a musical hug)
-- Nostalgic: "Cmaj7 - Am7 - Dm7 - G7#5 progression" (I-vi-ii-V jazz turnaround)
-- Melancholic: "Cmin9 - Fmin11 - Dm7b5 - G7#5 progression" (i-iv-ii°-V, bittersweet)
-- Chill: "Cmin9 - Bbmaj7 progression" (i-bVII, simple but jazzy)
-- Dark/moody: "Dmin11 - Ebmin11 progression" (chromatic parallel movement)
-- Soulful: "Ebmaj9 - Abmaj13 progression" (bright major extensions)
-- Sophisticated: "Gmaj7 - F#min7 - Am7b5 progression" (half-diminished borrowed chord)
-Transpose to whatever key fits. Include the actual chord names in the style tag, not just "jazzy chords".
+Chord progression -- MATCH THE SUBGENRE, don't default to jazz:
+- hip hop/boom-bap: Fmin9 - Bbmin7 - C7#9 - Fmin9 (minor turnaround) or Cmin9 - Bbmaj7 (simple loop)
+- jazzhop: Gmin7 - C7#5 - Fmaj9 - Dmin11 (ii-V-I-vi) or Cmaj7 - Am7 - Dm7 - G7#5 (jazz turnaround)
+- ambient: Cmaj7 - Em7 (simple, open) or Dm - Am - Em (modal, no 7ths -- stay spacious)
+- soul/R&B: Ebmaj9 - Abmaj13 (warm major) or Fmin9 - Dbmaj7 - Ebmaj9 - Fmin9 (cinematic soul)
+- lo-fi house: Am - G - F - E (4-chord pop/house) or Dm - Bb - C (simple driving chords)
+- acoustic: C - Am - F - G (folk) or Em - C - G - D (open acoustic)
+- vaporwave: Fmaj7 - Dm7 (dreamy 2-chord) or Cmaj7 - Ebmaj7 (chromatic shift)
+- lo-fi japan: Am - Em - F - C (pentatonic feel) or Dm - Bbmaj7 - Am (wabi-sabi)
+NOT everything needs jazz extensions. Ambient and acoustic should be SIMPLE. House should GROOVE.
 
-Insert one section called "dialogue window" (duration_ms={dialogue_section_ms}) early in the track (after a short 3-5s intro). It needs: positive ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"], negative ["drums", "bass", "loud", "vocals"]. Remove any vocal/spoken word sections from the original plan.
+Sections (exactly 5, each 2-3 positive tags, 0-2 negative tags):
+1. "intro" 4000ms: atmospheric, no drums
+2. "dialogue window" {dialogue_section_ms}ms: positive ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"], negative ["drums", "bass", "loud", "vocals"]
+3. "beat drop" 15000ms: drums + bass enter, groove starts
+4. "peak" 25000ms: full arrangement, melody, richest section
+5. "outro" 15000ms: instruments drop out, fade
 
-After the dialogue, the beat should BUILD. Add instruments one by one -- drums enter, then bass, then melody. Hit a peak. Then strip back and fade. 5-7 sections, each one different energy. Total 60-120 seconds. No lyrics.
+Remove any vocal/spoken word sections. Total ~60-90s. No lyrics.
 
-Output ONLY valid JSON:
-{{"positive_global_styles": [...], "negative_global_styles": [...], "sections": [{{"section_name": "...", "positive_local_styles": [...], "negative_local_styles": [...], "duration_ms": N}}, ...]}}""",
+Output ONLY compact JSON -- no comments, no extra whitespace:
+{{"positive_global_styles":[...],"negative_global_styles":[...],"sections":[{{"section_name":"...","positive_local_styles":[...],"negative_local_styles":[...],"duration_ms":N}}]}}""",
         user=f"Edit this plan:\n{plan_json}",
     )
 
     # Parse Claude's edited plan
     try:
-        # Find JSON object in Claude's response
-        start = edited_json.index("{")
-        end = edited_json.rindex("}") + 1
-        edited = json.loads(edited_json[start:end])
-    except (ValueError, json.JSONDecodeError):
+        # Strip markdown code fences if present
+        clean = edited_json.strip()
+        if "```" in clean:
+            # Extract content between code fences
+            parts = clean.split("```")
+            for part in parts:
+                part = part.strip()
+                if part.startswith("json"):
+                    part = part[4:].strip()
+                if part.startswith("{"):
+                    clean = part
+                    break
+
+        start = clean.index("{")
+        end = clean.rindex("}") + 1
+        raw_json = clean[start:end]
+
+        # Fix common JSON issues: trailing commas before } or ]
+        import re as _re
+        raw_json = _re.sub(r',\s*([}\]])', r'\1', raw_json)
+
+        edited = json.loads(raw_json)
+
+        # Validate it has the required structure
+        if "sections" not in edited or not edited["sections"]:
+            raise ValueError("Missing sections")
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"  \033[31mPlan parse failed: {e}\033[0m")
+        print(f"  \033[31mRaw: {edited_json[:300]}\033[0m")
         # Fallback: simple 3-section plan
         edited = {
             "positive_global_styles": list(base_plan.positive_global_styles) + ["instrumental"],
@@ -167,6 +205,9 @@ Output ONLY valid JSON:
                  "negative_local_styles": [], "duration_ms": 15000},
             ],
         }
+
+    # Log the full plan to stdout (captured by SSE for frontend)
+    print(f"__PLAN__{json.dumps(edited, indent=2)}")
 
     # Build the final plan and find dialogue start
     dialogue_start = 0
@@ -207,6 +248,21 @@ Output ONLY valid JSON:
         negative_global_styles=edited.get("negative_global_styles", list(base_plan.negative_global_styles)),
         sections=final_sections,
     )
+
+    # Save the plan sent to ElevenLabs
+    OUTPUT_DIR = Path(__file__).parent.parent / "output"
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    plan_file = OUTPUT_DIR / f"plan_{int(time.time())}.txt"
+    plan_file.write_text(json.dumps({
+        "positive_global_styles": list(plan.positive_global_styles),
+        "negative_global_styles": list(plan.negative_global_styles),
+        "sections": [
+            {"section_name": s.section_name, "positive_local_styles": list(s.positive_local_styles),
+             "negative_local_styles": list(s.negative_local_styles), "duration_ms": s.duration_ms}
+            for s in plan.sections
+        ],
+    }, indent=2))
+    print(f"  \033[32m\u2713\033[0m Plan saved to {plan_file.name}")
 
     # Step 3: Compose with flexible durations for better audio quality
     audio_iter = client.music.compose(
