@@ -63,7 +63,7 @@ def _get_random_clip() -> dict:
     }
 
 
-def _generate_music(mood_text: str, dialogue_ms: int) -> tuple[AudioSegment, int, str]:
+def _generate_music(mood_text: str, dialogue_ms: int, skip_claude_edit: bool = False) -> tuple[AudioSegment, int, str]:
     """Generate lo-fi instrumental via ElevenLabs Music API.
 
     1. ElevenLabs generates a composition plan (free, no credits)
@@ -95,40 +95,66 @@ def _generate_music(mood_text: str, dialogue_ms: int) -> tuple[AudioSegment, int
     ).strip().strip('"')
     print(f"  \033[32m\u2713\033[0m Subgenre: {subgenre}")
 
-    # Claude generates a clean music-only mood description (no dialogue text)
-    # This avoids ElevenLabs content filter rejecting movie dialogue in the prompt
-    music_mood = _llm(claude,
-        system="Describe the MUSICAL MOOD for a lo-fi track in 10-15 words. No dialogue quotes, no movie references, no potentially offensive content. Just pure musical description: instruments, tempo feel, emotional tone. Output ONLY the description.",
-        user=f"Subgenre: {subgenre}\nContext: {mood_text}",
-    ).strip().strip('"')
-    print(f"  \033[32m\u2713\033[0m Mood: {music_mood}")
-
     # ElevenLabs generates a composition plan with musical arc (free)
+    # The subgenre string already contains the musical mood description
+    dialogue_section_ms = max(3000, dialogue_ms + 4000)
     base_plan = client.music.composition_plan.create(
-        prompt=f"{subgenre}, {music_mood}",
+        prompt=f"{subgenre}. Instrumental only, no vocals or spoken word. "
+               f"Include a quiet sparse section early in the track (around {dialogue_section_ms}ms long) "
+               f"with just ambient pads and vinyl crackle -- this is where movie dialogue will be overlaid. "
+               f"Build the beat after that quiet section. The track should have a journey: "
+               f"atmosphere → quiet moment → beat drops → peak → fade out.",
         music_length_ms=90000,
     )
     mood_desc = ", ".join(base_plan.positive_global_styles)
 
-    # Serialize the plan for Claude
-    plan_json = json.dumps({
-        "positive_global_styles": list(base_plan.positive_global_styles),
-        "negative_global_styles": list(base_plan.negative_global_styles),
-        "sections": [
-            {
-                "section_name": s.section_name,
-                "positive_local_styles": list(s.positive_local_styles),
-                "negative_local_styles": list(s.negative_local_styles),
-                "duration_ms": s.duration_ms,
-            }
-            for s in base_plan.sections
-        ],
-    }, indent=2)
+    # Step 2: Edit the plan
+    if skip_claude_edit:
+        # Bypass Claude: mechanically inject dialogue window into ElevenLabs' plan
+        print("  \033[33mSkipping Claude edit -- using ElevenLabs plan directly\033[0m")
+        sections = list(base_plan.sections)
+        # Filter vocals, insert dialogue window after first section
+        filtered = [s for s in sections if not any(kw in s.section_name.lower() or kw in " ".join(s.positive_local_styles).lower()
+                    for kw in ("vocal", "voice", "spoken", "whisper", "singing"))]
+        if not filtered:
+            filtered = sections
+        # Shrink sections to make room for dialogue
+        total = sum(s.duration_ms for s in filtered)
+        shrink = max(0.7, (total - dialogue_section_ms) / total) if total > 0 else 1
+        edited_sections = []
+        first = filtered[0]
+        intro_dur = max(3000, min(int(first.duration_ms * shrink), 5000))
+        edited_sections.append({"section_name": first.section_name, "positive_local_styles": list(first.positive_local_styles),
+                                "negative_local_styles": list(first.negative_local_styles), "duration_ms": intro_dur})
+        edited_sections.append({"section_name": "dialogue window", "positive_local_styles": ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"],
+                                "negative_local_styles": ["drums", "bass", "loud", "vocals"], "duration_ms": dialogue_section_ms})
+        for s in filtered[1:]:
+            edited_sections.append({"section_name": s.section_name, "positive_local_styles": list(s.positive_local_styles),
+                                    "negative_local_styles": list(s.negative_local_styles), "duration_ms": max(3000, int(s.duration_ms * shrink))})
+        edited = {
+            "positive_global_styles": list(base_plan.positive_global_styles) + ["instrumental"],
+            "negative_global_styles": list(base_plan.negative_global_styles) + ["vocals", "singing"],
+            "sections": edited_sections,
+        }
+    else:
+        # Serialize the plan for Claude
+        plan_json = json.dumps({
+            "positive_global_styles": list(base_plan.positive_global_styles),
+            "negative_global_styles": list(base_plan.negative_global_styles),
+            "sections": [
+                {
+                    "section_name": s.section_name,
+                    "positive_local_styles": list(s.positive_local_styles),
+                    "negative_local_styles": list(s.negative_local_styles),
+                    "duration_ms": s.duration_ms,
+                }
+                for s in base_plan.sections
+            ],
+        }, indent=2)
 
-    # Step 2: Claude edits the plan
-    dialogue_section_ms = max(3000, dialogue_ms + 4000)
-    edited_json = _llm(claude,
-        system=f"""Edit this lo-fi composition plan. Movie dialogue will be overlaid early in the track.
+        # Claude edits the plan
+        edited_json = _llm(claude,
+            system=f"""Edit this lo-fi composition plan. Movie dialogue will be overlaid early in the track.
 
 KEEP IT SHORT. Max 2-3 style tags per array. No sentences -- just tags like "warm rhodes", "dusty drums", "vinyl crackle".
 
@@ -156,55 +182,49 @@ Remove any vocal/spoken word sections. Total ~60-90s. No lyrics.
 
 Output ONLY compact JSON -- no comments, no extra whitespace:
 {{"positive_global_styles":[...],"negative_global_styles":[...],"sections":[{{"section_name":"...","positive_local_styles":[...],"negative_local_styles":[...],"duration_ms":N}}]}}""",
-        user=f"Edit this plan:\n{plan_json}",
-    )
+            user=f"Edit this plan:\n{plan_json}",
+        )
 
-    # Parse Claude's edited plan
-    try:
-        # Strip markdown code fences if present
-        clean = edited_json.strip()
-        if "```" in clean:
-            # Extract content between code fences
-            parts = clean.split("```")
-            for part in parts:
-                part = part.strip()
-                if part.startswith("json"):
-                    part = part[4:].strip()
-                if part.startswith("{"):
-                    clean = part
-                    break
+        # Parse Claude's edited plan
+        try:
+            clean = edited_json.strip()
+            if "```" in clean:
+                parts = clean.split("```")
+                for part in parts:
+                    part = part.strip()
+                    if part.startswith("json"):
+                        part = part[4:].strip()
+                    if part.startswith("{"):
+                        clean = part
+                        break
 
-        start = clean.index("{")
-        end = clean.rindex("}") + 1
-        raw_json = clean[start:end]
+            start = clean.index("{")
+            end = clean.rindex("}") + 1
+            raw_json = clean[start:end]
 
-        # Fix common JSON issues: trailing commas before } or ]
-        import re as _re
-        raw_json = _re.sub(r',\s*([}\]])', r'\1', raw_json)
+            import re as _re
+            raw_json = _re.sub(r',\s*([}\]])', r'\1', raw_json)
+            edited = json.loads(raw_json)
 
-        edited = json.loads(raw_json)
-
-        # Validate it has the required structure
-        if "sections" not in edited or not edited["sections"]:
-            raise ValueError("Missing sections")
-    except (ValueError, json.JSONDecodeError) as e:
-        print(f"  \033[31mPlan parse failed: {e}\033[0m")
-        print(f"  \033[31mRaw: {edited_json[:300]}\033[0m")
-        # Fallback: simple 3-section plan
-        edited = {
-            "positive_global_styles": list(base_plan.positive_global_styles) + ["instrumental"],
-            "negative_global_styles": list(base_plan.negative_global_styles) + ["vocals", "singing"],
-            "sections": [
-                {"section_name": "intro", "positive_local_styles": ["building", "warm", "atmospheric"],
-                 "negative_local_styles": [], "duration_ms": 5000},
-                {"section_name": "dialogue window", "positive_local_styles": ["sparse", "minimal", "ambient", "soft pads"],
-                 "negative_local_styles": ["busy", "complex drums", "heavy bass", "loud"], "duration_ms": dialogue_section_ms},
-                {"section_name": "main groove", "positive_local_styles": ["full", "warm", "rich"],
-                 "negative_local_styles": [], "duration_ms": 45000},
-                {"section_name": "outro", "positive_local_styles": ["fading", "warm", "closing"],
-                 "negative_local_styles": [], "duration_ms": 15000},
-            ],
-        }
+            if "sections" not in edited or not edited["sections"]:
+                raise ValueError("Missing sections")
+        except (ValueError, json.JSONDecodeError) as e:
+            print(f"  \033[31mPlan parse failed: {e}\033[0m")
+            print(f"  \033[31mRaw: {edited_json[:300]}\033[0m")
+            edited = {
+                "positive_global_styles": list(base_plan.positive_global_styles) + ["instrumental"],
+                "negative_global_styles": list(base_plan.negative_global_styles) + ["vocals", "singing"],
+                "sections": [
+                    {"section_name": "intro", "positive_local_styles": ["building", "warm", "atmospheric"],
+                     "negative_local_styles": [], "duration_ms": 5000},
+                    {"section_name": "dialogue window", "positive_local_styles": ["sparse", "minimal", "ambient", "soft pads"],
+                     "negative_local_styles": ["busy", "complex drums", "heavy bass", "loud"], "duration_ms": dialogue_section_ms},
+                    {"section_name": "main groove", "positive_local_styles": ["full", "warm", "rich"],
+                     "negative_local_styles": [], "duration_ms": 45000},
+                    {"section_name": "outro", "positive_local_styles": ["fading", "warm", "closing"],
+                     "negative_local_styles": [], "duration_ms": 15000},
+                ],
+            }
 
     # Log the full plan to stdout (captured by SSE for frontend)
     print(f"__PLAN__{json.dumps(edited, indent=2)}")
@@ -432,7 +452,8 @@ def generate_lofi(message: str | None = None, lucky: bool = False) -> tuple[Audi
     mood_text = f"{dialogue_transcript}"
     if message:
         mood_text = f"{message} -- {dialogue_transcript}"
-    music, dialogue_start, mood_desc = _generate_music(mood_text, dialogue_ms=len(dialogue_audio))
+    skip_edit = os.environ.get("SKIP_CLAUDE_EDIT", "").lower() in ("1", "true", "yes")
+    music, dialogue_start, mood_desc = _generate_music(mood_text, dialogue_ms=len(dialogue_audio), skip_claude_edit=skip_edit)
     print(f"  \033[32m\u2713\033[0m {mood_desc}")
     print(f"  \033[32m\u2713\033[0m {len(music)}ms generated, dialogue at {dialogue_start}ms ({time.time()-t0:.1f}s)")
 
