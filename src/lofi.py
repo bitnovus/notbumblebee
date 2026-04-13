@@ -45,8 +45,17 @@ def _get_random_clip() -> dict:
     candidate_list = "\n".join(
         f'{i+1}. "{c["text"]}"' for i, c in enumerate(candidates)
     )
+    vibes = [
+        "Pick the clip with the strongest EMOTION -- love, loss, anger, joy. Something that hits hard.",
+        "Pick the clip that's the most POETIC or philosophical -- something that makes you think.",
+        "Pick the clip that's the most CONFIDENT or badass -- swagger, defiance, self-assurance.",
+        "Pick the clip that's the most FUNNY or absurd -- unexpected, ironic, makes you smile.",
+        "Pick the clip that feels most like a MEMORY -- nostalgia, reflection, a moment frozen in time.",
+        "Pick the clip with the most TENSION or urgency -- something that grips you.",
+    ]
+    vibe = random.choice(vibes)
     pick_text = _llm(claude,
-        system="Pick the 1 movie clip that conveys the strongest concept, emotion, or idea -- something that would feel meaningful as a lo-fi sample. Avoid generic filler dialogue. Output ONLY a JSON array with one number, e.g. [3]",
+        system=f"{vibe} It should feel meaningful as a lo-fi sample. Avoid generic filler dialogue. Output ONLY a JSON array with one number, e.g. [3]",
         user=f"Clips:\n{candidate_list}",
     )
     picks = _extract_json(pick_text)
@@ -80,18 +89,24 @@ def _generate_music(mood_text: str, dialogue_ms: int, skip_claude_edit: bool = F
 
     # Step 1: Claude picks a lo-fi subgenre based on the dialogue
     subgenre = _llm(claude,
-        system="""Match this dialogue to the lo-fi style it belongs in. Output ONLY the style line, nothing else. Don't default to the first one -- really consider which fits.
+        system="""Pick a lo-fi subgenre and describe the sonic palette in 10-15 words. Output format: "subgenre, sonic description"
 
-- "lo-fi hip hop, dusty boom-bap drums, jazz samples, vinyl crackle" → street-smart, gritty, casually confident
-- "chillhop, modern electronic lo-fi, structured beats, smooth synths" → optimistic, forward-looking, lighthearted
-- "ambient lo-fi, dreamlike pads, evolving textures, ethereal atmosphere" → philosophical, existential, otherworldly, surreal
-- "jazzhop, live jazz instruments, complex chords, improvisational feel" → witty, sophisticated, intellectual
-- "lo-fi soul, warm R&B chords, mellow bassline, soulful keys" → love, heartbreak, longing, deep emotion
-- "lo-fi house, warm analog synths, steady four-on-the-floor groove, tape saturation" → playful, energetic, upbeat
-- "acoustic lo-fi, gentle fingerpicked guitar, soft piano, warm analog recording" → tender, intimate, quiet confession
-- "vaporwave lo-fi, warped samples, dreamy detuned synths, nostalgic 80s haze" → surreal, ironic, retro-futuristic, absurd
-- "lo-fi japan, east asian instruments, pentatonic melodies, zen atmosphere" → contemplative, serene, nature, stillness""",
-        user=f"Dialogue: \"{mood_text}\"",
+If the user specified a vibe/mood, that OVERRIDES the dialogue for subgenre selection. "midnight drive" = lo-fi drive. "rainy afternoon" = acoustic or ambient. "3am thoughts" = ambient or lo-fi soul. Trust the user's intent.
+
+Subgenres: lo-fi hip hop, chillhop, ambient lo-fi, jazzhop, lo-fi soul, lo-fi house, acoustic lo-fi, vaporwave lo-fi, lo-fi japan, lo-fi drive
+
+Examples:
+- "lo-fi hip hop, punchy vinyl drums, warm vibraphone chords, head-nodding groove"
+- "ambient lo-fi, shimmering synth pads, distant wind chimes, floating texture"
+- "lo-fi soul, groovy wurlitzer licks, snappy finger drums, feel-good warmth"
+- "acoustic lo-fi, sunny nylon guitar, light hand percussion, cozy afternoon"
+- "lo-fi drive, steady highway drums, rolling bassline, bright synth arpeggios, 90 BPM cruise"
+- "jazzhop, playful flute melody, walking upright bass, brushed snare swing"
+
+Be creative with the sonic description -- paint a picture, don't just list instruments. Lo-fi drive should feel like MOVEMENT -- not slow downtempo.
+
+IMPORTANT: Do NOT default to Rhodes piano. Rotate lead instruments: muted trumpet, nylon guitar, vibraphone, wurlitzer, mellotron, flute, harmonica, synth pad, marimba, kalimba, organ, electric piano. Pick something UNEXPECTED for the mood.""",
+        user=f"Vibe and dialogue: \"{mood_text}\"",
     ).strip().strip('"')
     print(f"  \033[32m\u2713\033[0m Subgenre: {subgenre}")
 
@@ -152,37 +167,44 @@ def _generate_music(mood_text: str, dialogue_ms: int, skip_claude_edit: bool = F
             ],
         }, indent=2)
 
-        # Claude edits the plan
+        # Claude edits the plan -- prescriptive about instruments and energy per section
         edited_json = _llm(claude,
-            system=f"""Edit this lo-fi composition plan. Movie dialogue will be overlaid early in the track.
+            system=f"""Rewrite this ElevenLabs composition plan. Be PRESCRIPTIVE about what instruments play in each section.
 
-KEEP IT SHORT. Max 2-3 style tags per array. No sentences -- just tags like "warm rhodes", "dusty drums", "vinyl crackle".
+The subgenre is: {subgenre}
 
-Global styles: include key (e.g. "D minor"), BPM (60-90), chord progression (e.g. "Fmin9 - Bbmaj7 progression"), and "instrumental". Negative: "singing", "vocals", "spoken word".
+RULE: Do NOT use Rhodes piano as the lead instrument unless the subgenre explicitly calls for it. Instead pick from: nylon guitar, vibraphone, wurlitzer, muted trumpet, flute, harmonica, synth pad, marimba, kalimba, organ, mellotron, electric sitar, celeste, accordion. Be SPECIFIC about the sound (e.g. "warm nylon guitar with chorus effect" not just "guitar").
 
-Chord progression -- MATCH THE SUBGENRE, don't default to jazz:
+Chord progression -- MATCH THE SUBGENRE, transpose to your chosen key:
 - hip hop/boom-bap: Fmin9 - Bbmin7 - C7#9 - Fmin9 (minor turnaround) or Cmin9 - Bbmaj7 (simple loop)
 - jazzhop: Gmin7 - C7#5 - Fmaj9 - Dmin11 (ii-V-I-vi) or Cmaj7 - Am7 - Dm7 - G7#5 (jazz turnaround)
-- ambient: Cmaj7 - Em7 (simple, open) or Dm - Am - Em (modal, no 7ths -- stay spacious)
-- soul/R&B: Ebmaj9 - Abmaj13 (warm major) or Fmin9 - Dbmaj7 - Ebmaj9 - Fmin9 (cinematic soul)
-- lo-fi house: Am - G - F - E (4-chord pop/house) or Dm - Bb - C (simple driving chords)
-- acoustic: C - Am - F - G (folk) or Em - C - G - D (open acoustic)
-- vaporwave: Fmaj7 - Dm7 (dreamy 2-chord) or Cmaj7 - Ebmaj7 (chromatic shift)
-- lo-fi japan: Am - Em - F - C (pentatonic feel) or Dm - Bbmaj7 - Am (wabi-sabi)
-NOT everything needs jazz extensions. Ambient and acoustic should be SIMPLE. House should GROOVE.
+- ambient: Cmaj7 - Em7 (simple, open) or Dm - Am - Em (modal, no 7ths)
+- soul/R&B: Ebmaj9 - Abmaj13 (warm major) or Fmin9 - Dbmaj7 - Ebmaj9 - Fmin9 (cinematic)
+- lo-fi house: Am - G - F - E (4-chord house) or Dm - Bb - C (driving)
+- acoustic: C - Am - F - G (folk) or Em - C - G - D (open)
+- vaporwave: Fmaj7 - Dm7 (dreamy) or Cmaj7 - Ebmaj7 (chromatic shift)
+- lo-fi japan: Am - Em - F - C (pentatonic) or Dm - Bbmaj7 - Am (wabi-sabi)
+- lo-fi drive: Dm - Am - C - G (forward motion) or Em - G - D - A (open highway)
 
-Sections (exactly 5, each 2-3 positive tags, 0-2 negative tags):
-1. "intro" 4000ms: atmospheric, no drums
-2. "dialogue window" {dialogue_section_ms}ms: positive ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"], negative ["drums", "bass", "loud", "vocals"]
-3. "beat drop" 15000ms: drums + bass enter, groove starts
-4. "peak" 25000ms: full arrangement, melody, richest section
-5. "outro" 15000ms: instruments drop out, fade
+GLOBAL STYLES (6-8 tags): key, BPM (80-95 -- lo-fi doesn't have to be slow!), chord progression name, the subgenre name, "instrumental", and 2-3 specific instruments/textures. Also "vinyl crackle" or "tape hiss".
+NEGATIVE GLOBALS: "singing", "vocals", "spoken word", "melancholy", "sad", "depressing", "haunted", "moody", "dark", and 1-2 things to avoid for this subgenre. Lo-fi should feel WARM and INVITING, not brooding.
 
-Remove any vocal/spoken word sections. Total ~60-90s. No lyrics.
+SECTIONS -- exactly 5, prescribe SPECIFIC instruments for each:
 
-Output ONLY compact JSON -- no comments, no extra whitespace:
+1. "intro": 1-2 instruments only. Negative: drums, bass.
+2. "dialogue window" (duration_ms={dialogue_section_ms}): positive: ["sparse reverb pad", "soft vinyl crackle", "gentle atmosphere"], negative: ["drums", "bass", "melody", "loud"]
+3. "groove": Beat enters. Name SPECIFIC drum sound + bass + melodic element.
+4. "peak": Everything playing. Add 1-2 NEW elements on top.
+5. "outro": Strip back. Name what STAYS and what DROPS.
+
+Pick durations that feel right for the subgenre (total 70-90s). Be ORIGINAL with instrument choices. Surprise me.
+
+Each section: 2-4 positive tags, 0-2 negative tags. Tags are SHORT (2-4 words). No sentences.
+Total ~70-90s. No lyrics. Remove any vocal/spoken word sections from the original.
+
+Output ONLY compact JSON:
 {{"positive_global_styles":[...],"negative_global_styles":[...],"sections":[{{"section_name":"...","positive_local_styles":[...],"negative_local_styles":[...],"duration_ms":N}}]}}""",
-            user=f"Edit this plan:\n{plan_json}",
+            user=f"Rewrite this plan:\n{plan_json}",
         )
 
         # Parse Claude's edited plan
@@ -452,7 +474,7 @@ def generate_lofi(message: str | None = None, lucky: bool = False) -> tuple[Audi
     mood_text = f"{dialogue_transcript}"
     if message:
         mood_text = f"{message} -- {dialogue_transcript}"
-    skip_edit = os.environ.get("SKIP_CLAUDE_EDIT", "").lower() in ("1", "true", "yes")
+    skip_edit = os.environ.get("SKIP_CLAUDE_EDIT", "false").lower() in ("1", "true", "yes")
     music, dialogue_start, mood_desc = _generate_music(mood_text, dialogue_ms=len(dialogue_audio), skip_claude_edit=skip_edit)
     print(f"  \033[32m\u2713\033[0m {mood_desc}")
     print(f"  \033[32m\u2713\033[0m {len(music)}ms generated, dialogue at {dialogue_start}ms ({time.time()-t0:.1f}s)")
