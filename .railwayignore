@@ -1,0 +1,15 @@
+.venv/
+vox_movies/
+data/embeddings.npz
+data/embeddings_text.npz
+data/sfx_cache/
+output/
+demo_videos/
+screenshots/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+*.png
+*.tar.gz
+.playwright-mcp/

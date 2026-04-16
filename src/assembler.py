@@ -13,8 +13,11 @@ from .radio_effects import (
     random_transition,
 )
 
-DATASET_DIR = Path(__file__).parent.parent / "vox_movies"
-OUTPUT_DIR = Path(__file__).parent.parent / "output"
+import os as _os
+_PROJECT_ROOT = Path(__file__).parent.parent
+DATASET_DIR = Path(_os.environ.get("VOX_MOVIES_DIR", _PROJECT_ROOT / "vox_movies"))
+TRANSCRIPTS_FILE = Path(_os.environ.get("TRANSCRIPTS_FILE", _PROJECT_ROOT / "data" / "transcripts.jsonl"))
+OUTPUT_DIR = _PROJECT_ROOT / "output"
 
 
 @dataclass
@@ -36,17 +39,21 @@ def _get_all_words(rel_path: str) -> list[dict]:
     if _transcripts_cache is None:
         import json
         _transcripts_cache = {}
-        transcripts_file = Path(__file__).parent.parent / "data" / "transcripts.jsonl"
-        for line in open(transcripts_file):
+        for line in open(TRANSCRIPTS_FILE):
             rec = json.loads(line)
             _transcripts_cache[rec["path"]] = rec.get("words", [])
     return _transcripts_cache.get(rel_path, [])
 
 
 def load_clip(rel_path: str, words: list[dict] | None = None) -> AudioSegment:
-    """Load a wav clip from the dataset, optionally trimming to word boundaries."""
+    """Load a clip from the dataset, optionally trimming to word boundaries."""
     full_path = DATASET_DIR / rel_path
-    audio = AudioSegment.from_wav(str(full_path))
+    # Try mp3 first (deployed), fall back to wav (local)
+    if not full_path.exists():
+        mp3_path = full_path.with_suffix(".mp3")
+        if mp3_path.exists():
+            full_path = mp3_path
+    audio = AudioSegment.from_file(str(full_path))
 
     if words and len(words) >= 1:
         start_sec = words[0].get("start")

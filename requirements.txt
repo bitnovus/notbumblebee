@@ -1,5 +1,8 @@
 turbopuffer
 elevenlabs
 openai
-laion-clap
+anthropic
 pydub
+audioop-lts
+fastapi
+uvicorn[standard]

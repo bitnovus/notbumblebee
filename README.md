@@ -1,25 +1,32 @@
 # notbumblebee
 
-Speak through movie clips. Type anything, hear it expressed through real movie dialogue -- like Bumblebee from Transformers.
+Lo-fi track generator with automatically matched movie dialogue. Type a vibe, get a complete lo-fi track with a movie quote composed into the arrangement.
 
 Built for [ElevenLabs x turbopuffer Hack #4](https://hacks.elevenlabs.io/hackathons/3).
 
+**Live demo:** [notbumblebee-production.up.railway.app](https://notbumblebee-production.up.railway.app/)
+
 ## How it works
 
-1. **You type** a message ("Get out of my house and never come back")
-2. **Claude** decomposes it into searchable concepts
-3. **turbopuffer** finds matching clips via hybrid BM25 + text embedding ANN search
-4. **Claude** picks the best clips from hundreds of candidates
-5. **ElevenLabs** adds radio transition SFX and transcribes the output
-6. **You hear** movie characters saying it for you ("We command you to depart and go! There's no coming back")
+1. **You describe a vibe** ("forest coffee", "midnight drive", "3am thoughts") or hit **Surprise me**
+2. **turbopuffer** finds matching movie clips via hybrid BM25 + vector ANN search in a single multi-query call, fused with Reciprocal Rank Fusion
+3. **Claude** picks the most evocative clip, chooses a lo-fi subgenre, and edits the composition plan with specific key, BPM, chord progression, and instruments per section
+4. **ElevenLabs Music API** generates a structured lo-fi track from the composition plan — intro, groove, peak, outro
+5. **You hear** a complete lo-fi track with movie dialogue composed into the arrangement
 
 ## Stack
 
-- **turbopuffer** -- hybrid BM25 full-text + vector ANN search (text-embedding-3-large, 3072d)
-- **ElevenLabs** -- Scribe v2 transcription, Sound Effects API for radio transitions
-- **Claude Sonnet 4.6** -- concept decomposition, clip selection, QA verification
-- **OpenAI** -- text-embedding-3-large for semantic similarity vectors
-- **pydub** -- audio assembly
+- **turbopuffer** — hybrid BM25 full-text + vector ANN search (text-embedding-3-large, 3072d), reciprocal rank fusion
+- **ElevenLabs** — Music API (composition plans + compose), Scribe v2 transcription, Sound Effects API
+- **Claude** — clip selection, subgenre matching, composition plan editing
+- **OpenAI** — text-embedding-3-large for semantic similarity vectors
+- **pydub** — audio mixing, lo-fi processing (low-pass filter, reverb, ducking)
+
+## Lo-fi Subgenres
+
+notbumblebee matches dialogue to one of 10 lo-fi subgenres:
+
+lo-fi hip hop · chillhop · ambient lo-fi · jazzhop · lo-fi soul · lo-fi house · acoustic lo-fi · vaporwave lo-fi · lo-fi japan · lo-fi drive
 
 ## Setup
 
@@ -33,7 +40,7 @@ Built for [ElevenLabs x turbopuffer Hack #4](https://hacks.elevenlabs.io/hackath
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install turbopuffer elevenlabs anthropic openai pydub fastapi uvicorn
+pip install -r requirements.txt
 ```
 
 ### API Keys
@@ -54,22 +61,17 @@ These scripts process the VoxMovies dataset (~10K movie audio clips):
 ```bash
 export $(cat .env | xargs)
 
-# 1. Transcribe all clips with ElevenLabs Scribe v2 (~5 min)
+# 1. Transcribe all clips with ElevenLabs Scribe v2
 python3 scripts/transcribe.py
 
-# 2. Generate text embeddings with OpenAI (~1 min)
+# 2. Generate text embeddings with OpenAI
 python3 scripts/embed_text.py
 
-# 3. Ingest into turbopuffer (~1 min)
+# 3. Ingest into turbopuffer (BM25 + vector)
 python3 scripts/ingest.py
-
-# 4. Generate radio transition SFX via ElevenLabs Sound Effects
-python3 scripts/generate_sfx.py
 ```
 
 ### Run
-
-**Web app:**
 
 ```bash
 export $(cat .env | xargs)
@@ -78,26 +80,8 @@ uvicorn src.api:app --host 0.0.0.0 --port 8000
 
 Open http://localhost:8000
 
-**CLI:**
-
-```bash
-export $(cat .env | xargs)
-
-# Movie Speak mode (default) -- semantic clip matching
-python3 -m src "I like pancakes"
-
-# Literal mode -- exact word-by-word bin packing
-python3 -m src --literal "I need to find the truth before it is too late"
-```
-
-## Modes
-
-**Movie Speak** (default): Finds 1-3 movie clips that *convey the meaning* of your message. Uses Claude to decompose concepts, search turbopuffer, and pick the best clips. Like how Bumblebee actually speaks in the films.
-
-**Literal**: Greedy left-to-right word matching. Tries to reconstruct your exact words from clip fragments. Falls back to ElevenLabs TTS for words not in the dataset.
-
 ## Dataset
 
-[VoxMovies](https://arxiv.org/abs/2010.15716) -- 10,189 short movie dialogue clips from 861 speakers.
+[VoxMovies](https://arxiv.org/abs/2010.15716) — 10,189 short movie dialogue clips from 861 speakers.
 
 > Brown, A., Huh, J., Nagrani, A., Chung, J.S., Zisserman, A. "Playing a Part: Speaker Verification at the Movies." ICASSP 2021.

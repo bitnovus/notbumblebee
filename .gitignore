@@ -12,3 +12,7 @@ screenshots/
 vox_movies/
 vox_movies.tar.gz
 .env
+.claude/
+demo_videos/
+vox_movies_mp3/
+screenshot-*.png

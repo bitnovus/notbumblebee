@@ -14,8 +14,8 @@ from pydub import AudioSegment
 from .assembler import load_clip, assemble, DATASET_DIR
 from .semantic import decompose_and_match_semantic, _llm, _extract_json
 
-DATA_DIR = Path(__file__).parent.parent / "data"
-SFX_DIR = DATA_DIR / "sfx_cache"
+from .assembler import TRANSCRIPTS_FILE
+SFX_DIR = Path(__file__).parent.parent / "data" / "sfx_cache"
 
 
 def _get_random_clip() -> dict:
@@ -23,7 +23,7 @@ def _get_random_clip() -> dict:
     claude = anthropic.Anthropic(api_key=os.environ.get("CLAUDE_API_KEY"))
 
     transcripts = []
-    for line in open(DATA_DIR / "transcripts.jsonl"):
+    for line in open(TRANSCRIPTS_FILE):
         rec = json.loads(line.strip())
         if rec.get("text", "").strip() and rec.get("word_count", 0) >= 5:
             transcripts.append(rec)
@@ -105,7 +105,7 @@ Examples:
 
 Be creative with the sonic description -- paint a picture, don't just list instruments. Lo-fi drive should feel like MOVEMENT -- not slow downtempo.
 
-IMPORTANT: Do NOT default to Rhodes piano. Rotate lead instruments: muted trumpet, nylon guitar, vibraphone, wurlitzer, mellotron, flute, harmonica, synth pad, marimba, kalimba, organ, electric piano. Pick something UNEXPECTED for the mood.""",
+VARIETY: Don't always pick the same lead instrument. Rotate between: rhodes, nylon guitar, vibraphone, wurlitzer, muted trumpet, flute, harmonica, synth pad, marimba, kalimba, organ, mellotron. Pick what fits the mood.""",
         user=f"Vibe and dialogue: \"{mood_text}\"",
     ).strip().strip('"')
     print(f"  \033[32m\u2713\033[0m Subgenre: {subgenre}")
@@ -115,10 +115,10 @@ IMPORTANT: Do NOT default to Rhodes piano. Rotate lead instruments: muted trumpe
     dialogue_section_ms = max(3000, dialogue_ms + 4000)
     base_plan = client.music.composition_plan.create(
         prompt=f"{subgenre}. Instrumental only, no vocals or spoken word. "
-               f"Include a quiet sparse section early in the track (around {dialogue_section_ms}ms long) "
-               f"with just ambient pads and vinyl crackle -- this is where movie dialogue will be overlaid. "
-               f"Build the beat after that quiet section. The track should have a journey: "
-               f"atmosphere → quiet moment → beat drops → peak → fade out.",
+               f"Start with a short quiet intro (ambient pads, vinyl crackle) then get into the beat quickly. "
+               f"Use interesting percussion -- not just standard kick-snare. Try shuffled hi-hats, "
+               f"finger snaps, brush drums, tape-loop percussion, or shaker grooves. "
+               f"Track should feel like: brief atmosphere → beat drops → develops → fades.",
         music_length_ms=90000,
     )
     mood_desc = ", ".join(base_plan.positive_global_styles)
@@ -138,11 +138,10 @@ IMPORTANT: Do NOT default to Rhodes piano. Rotate lead instruments: muted trumpe
         shrink = max(0.7, (total - dialogue_section_ms) / total) if total > 0 else 1
         edited_sections = []
         first = filtered[0]
-        intro_dur = max(3000, min(int(first.duration_ms * shrink), 5000))
-        edited_sections.append({"section_name": first.section_name, "positive_local_styles": list(first.positive_local_styles),
-                                "negative_local_styles": list(first.negative_local_styles), "duration_ms": intro_dur})
-        edited_sections.append({"section_name": "dialogue window", "positive_local_styles": ["sparse ambient pads", "soft vinyl crackle", "gentle reverb atmosphere"],
-                                "negative_local_styles": ["drums", "bass", "loud", "vocals"], "duration_ms": dialogue_section_ms})
+        # Merge intro + dialogue window into one section
+        intro_dur = max(3000, dialogue_section_ms + 5000)
+        edited_sections.append({"section_name": "intro", "positive_local_styles": list(first.positive_local_styles) + ["sparse ambient pads"],
+                                "negative_local_styles": list(first.negative_local_styles) + ["drums", "bass", "loud"], "duration_ms": intro_dur})
         for s in filtered[1:]:
             edited_sections.append({"section_name": s.section_name, "positive_local_styles": list(s.positive_local_styles),
                                     "negative_local_styles": list(s.negative_local_styles), "duration_ms": max(3000, int(s.duration_ms * shrink))})
@@ -173,7 +172,7 @@ IMPORTANT: Do NOT default to Rhodes piano. Rotate lead instruments: muted trumpe
 
 The subgenre is: {subgenre}
 
-RULE: Do NOT use Rhodes piano as the lead instrument unless the subgenre explicitly calls for it. Instead pick from: nylon guitar, vibraphone, wurlitzer, muted trumpet, flute, harmonica, synth pad, marimba, kalimba, organ, mellotron, electric sitar, celeste, accordion. Be SPECIFIC about the sound (e.g. "warm nylon guitar with chorus effect" not just "guitar").
+VARIETY: Rotate lead instruments across tracks -- don't always default to the same one. Options include: rhodes, nylon guitar, vibraphone, wurlitzer, muted trumpet, flute, harmonica, synth pad, marimba, kalimba, organ, mellotron, electric sitar, celeste, accordion. Be SPECIFIC about the sound (e.g. "warm nylon guitar with chorus effect" not just "guitar").
 
 Chord progression -- MATCH THE SUBGENRE, transpose to your chosen key:
 - hip hop/boom-bap: Fmin9 - Bbmin7 - C7#9 - Fmin9 (minor turnaround) or Cmin9 - Bbmaj7 (simple loop)
@@ -187,17 +186,16 @@ Chord progression -- MATCH THE SUBGENRE, transpose to your chosen key:
 - lo-fi drive: Dm - Am - C - G (forward motion) or Em - G - D - A (open highway)
 
 GLOBAL STYLES (6-8 tags): key, BPM (80-95 -- lo-fi doesn't have to be slow!), chord progression name, the subgenre name, "instrumental", and 2-3 specific instruments/textures. Also "vinyl crackle" or "tape hiss".
-NEGATIVE GLOBALS: "singing", "vocals", "spoken word", "melancholy", "sad", "depressing", "haunted", "moody", "dark", and 1-2 things to avoid for this subgenre. Lo-fi should feel WARM and INVITING, not brooding.
+NEGATIVE GLOBALS: "singing", "vocals", "spoken word", "melancholy", "sad", "depressing", "haunted", "moody", "dark", "shadowy". Do NOT include "energetic" or "high energy" as negatives -- lo-fi can have groove and momentum. Lo-fi should feel WARM and INVITING, not lifeless.
 
-SECTIONS -- exactly 5, prescribe SPECIFIC instruments for each:
+SECTIONS -- exactly 4, prescribe SPECIFIC instruments for each:
 
-1. "intro": 1-2 instruments only. Negative: drums, bass.
-2. "dialogue window" (duration_ms={dialogue_section_ms}): positive: ["sparse reverb pad", "soft vinyl crackle", "gentle atmosphere"], negative: ["drums", "bass", "melody", "loud"]
-3. "groove": Beat enters. Name SPECIFIC drum sound + bass + melodic element.
-4. "peak": Everything playing. Add 1-2 NEW elements on top.
-5. "outro": Strip back. Name what STAYS and what DROPS.
+1. "intro" (duration_ms={dialogue_section_ms + 3000}): SHORT. Sparse atmosphere then dialogue. No drums, no bass.
+2. "groove": Beat drops RIGHT AWAY. Name SPECIFIC drum pattern (NOT always boom-bap -- try: shuffled hi-hats, finger snaps, soft brush drums, tape-loop percussion, rim clicks, shaker groove, loose swing) + bass + melodic element. Longest section.
+3. "peak": Full arrangement. Add 1-2 NEW elements on top. Richest moment.
+4. "outro": Strip back. Name what STAYS and what DROPS.
 
-Pick durations that feel right for the subgenre (total 70-90s). Be ORIGINAL with instrument choices. Surprise me.
+Pick durations that feel right (total 70-90s). Be ORIGINAL with instrument choices. Surprise me.
 
 Each section: 2-4 positive tags, 0-2 negative tags. Tags are SHORT (2-4 words). No sentences.
 Total ~70-90s. No lyrics. Remove any vocal/spoken word sections from the original.
@@ -237,12 +235,12 @@ Output ONLY compact JSON:
                 "positive_global_styles": list(base_plan.positive_global_styles) + ["instrumental"],
                 "negative_global_styles": list(base_plan.negative_global_styles) + ["vocals", "singing"],
                 "sections": [
-                    {"section_name": "intro", "positive_local_styles": ["building", "warm", "atmospheric"],
-                     "negative_local_styles": [], "duration_ms": 5000},
-                    {"section_name": "dialogue window", "positive_local_styles": ["sparse", "minimal", "ambient", "soft pads"],
-                     "negative_local_styles": ["busy", "complex drums", "heavy bass", "loud"], "duration_ms": dialogue_section_ms},
-                    {"section_name": "main groove", "positive_local_styles": ["full", "warm", "rich"],
-                     "negative_local_styles": [], "duration_ms": 45000},
+                    {"section_name": "intro", "positive_local_styles": ["atmospheric", "warm", "sparse vinyl crackle"],
+                     "negative_local_styles": ["drums", "bass"], "duration_ms": dialogue_section_ms + 5000},
+                    {"section_name": "groove", "positive_local_styles": ["beat enters", "warm bass", "melodic element"],
+                     "negative_local_styles": [], "duration_ms": 25000},
+                    {"section_name": "peak", "positive_local_styles": ["full arrangement", "rich texture"],
+                     "negative_local_styles": [], "duration_ms": 25000},
                     {"section_name": "outro", "positive_local_styles": ["fading", "warm", "closing"],
                      "negative_local_styles": [], "duration_ms": 15000},
                 ],
@@ -328,10 +326,11 @@ Output ONLY compact JSON:
             bpm = int(m.group(1))
             break
 
-    # Step 5: Detect actual dialogue window and snap to nearest bar
-    actual_start = _find_quiet_window(audio, dialogue_ms, bpm)
+    # Step 5: Place dialogue at the beginning, snapped to a bar boundary
     bar_ms = (60 / bpm) * 4 * 1000
-    print(f"    {bpm} BPM, bar={bar_ms:.0f}ms, dialogue at {actual_start/1000:.1f}s (planned {dialogue_start/1000:.1f}s)")
+    # Start after 1-2 bars of intro atmosphere (snap to 2nd bar)
+    actual_start = int(bar_ms * 2)
+    print(f"    {bpm} BPM, bar={bar_ms:.0f}ms, dialogue at {actual_start/1000:.1f}s")
 
     return audio, actual_start, mood_desc
 

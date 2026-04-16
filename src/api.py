@@ -5,7 +5,7 @@ import json
 import time
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -155,7 +155,26 @@ def generate(body: dict):
     return StreamingResponse(run(), media_type="text/event-stream")
 
 
+@app.post("/api/_upload_data")
+async def upload_data(request: Request):
+    """One-off endpoint to upload a tarball to /data. Gated by UPLOAD_TOKEN."""
+    import os as _os
+    import subprocess as _subprocess
+    expected = _os.environ.get("UPLOAD_TOKEN")
+    if not expected or request.headers.get("x-upload-token") != expected:
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    dest = "/data/nbb.tar"
+    with open(dest, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    result = _subprocess.run(["tar", "-xf", dest, "-C", "/data"], capture_output=True, text=True)
+    _os.remove(dest)
+    listing = _subprocess.run(["ls", "-la", "/data"], capture_output=True, text=True).stdout
+    return JSONResponse({"ok": result.returncode == 0, "stderr": result.stderr, "listing": listing})
+
+
 # Serve output audio files
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/output", StaticFiles(directory=str(OUTPUT_DIR)), name="output")
 
 # Serve frontend
