@@ -133,12 +133,18 @@ def generate(body: dict):
         t = threading.Thread(target=worker)
         t.start()
 
-        # Stream log lines as SSE
+        # Stream log lines as SSE, with heartbeat to keep proxy alive
+        idle_s = 0.0
         while True:
             try:
-                msg_type, msg_data = log_q.get(timeout=120)
+                msg_type, msg_data = log_q.get(timeout=10)
+                idle_s = 0.0
             except queue.Empty:
-                break
+                idle_s += 10
+                if idle_s >= 300:
+                    break
+                yield ": keepalive\n\n"
+                continue
 
             if msg_type == "log":
                 yield f"data: {json.dumps({'type': 'log', 'text': msg_data})}\n\n"
@@ -152,7 +158,15 @@ def generate(body: dict):
 
         t.join()
 
-    return StreamingResponse(run(), media_type="text/event-stream")
+    return StreamingResponse(
+        run(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 @app.post("/api/_upload_data")
